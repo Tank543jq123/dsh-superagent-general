@@ -12,6 +12,17 @@
 
 当前版本 **0.2.7** · 完整记录见 [src/CHANGELOG.md](src/CHANGELOG.md) · [GitHub Releases](https://github.com/Tank543jq123/dsh-superagent-general/releases)。
 
+### 自 v0.2.7 起新增了什么
+
+- **DSH 会话来源与 `/superagent` 命令**：在任意 DSH 会话里输入 `/superagent <任务>`，请求即作为 Trigger 交给 Superagent，结果回到原会话；授权仍走 Policy 的来源准入（默认需把发送者加入 `dsh` 来源的允许名单）。
+- **Superagent 模式**：新建 DSH 会话时选「Superagent 模式」，像平时一样发消息即可交办任务，不必敲命令；回复以普通助手正文显示。
+- **运行配置可设执行器 Session 权限**：面板「设置 → 运行配置」新增 `permissionPreset` 下拉框（`read-only` / `workspace-write` / `danger-full-access`），作用于插件之后新建的每个 Session。
+- **Worker 开工前确认需求与环境**（`CONFIRMATION_GATE`）：动手前先复述交付物、范围、格式、位置与验收，并核实目录、路径、依赖与权限；有歧义先用 `human_action` 提问再开工。
+- **派工与红队独立审阅成为最低要求**（`DELEGATION_GATE`）：预计 >10 步、多文件或多结论的任务必须派 subagent；每个任务（含单文件小修）交付前至少 1 个红队 subagent 独立挑错、核对证据，处理完阻断项并复查后才能报 ready。
+- **三个内置方法技能**：`verification`（交付前怎么证明做完了）、`lessons`（同类错误第二次出现改结构而不是改提示词）、`autonomy`（长任务的可证伪完成条件与决策留痕），随 Worker 会话注册。
+- **接入 pstack 的 60 个方法技能**：`skills/pstack/` 原样打包 [pstack](https://github.com/cursor/plugins/tree/main/pstack) 的 60 个技能（含 `playbooks/`、`references/`、`scripts/`，共 605 个文件），入口 `poteto-mode` 由 Worker 在工程类任务开工前按需加载。**pstack 由 poteto（土豆姐）创作**，本仓库仅原样引入，版权与许可归原作者；详见下方「许可与致谢」。
+- **修复**：Superagent 模式与 `/superagent` 的回复在会话中可见（卡片 → 普通助手正文）；修复模式会话一轮后模型选择变空的问题（不再改写请求的 provider/model，仅自愈历史遗留占位）。
+
 
 ## 这是什么
 
@@ -230,5 +241,6 @@ MIT License。上游版权与许可见 [LICENSE](LICENSE)。
 - 官方原型：[DeepSeek Harness Team / dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype)
 - 通用产品层：[ZhangJia (comeonzhj) / SuperAgent-General](https://github.com/comeonzhj/SuperAgent-General)
 - 本仓库的微信来源、`permissionPreset` 与移植整合：本 fork 维护者
+- **pstack 方法技能（60 个）**：[poteto（土豆姐） / cursor/plugins · pstack](https://github.com/cursor/plugins/tree/main/pstack)，原样引入于 `skills/pstack/`，版权与许可归原作者
 
 如果这个页面有帮助，欢迎直接读 [`SETUP.md`](SETUP.md) 按步骤配置，或在 Issue 里说明你的场景。

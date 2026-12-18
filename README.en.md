@@ -12,6 +12,17 @@ This repository is the upgraded release of the original `dsh-superagent`: it kee
 
 Current version **0.2.7** · Full history: [src/CHANGELOG.md](src/CHANGELOG.md) · [GitHub Releases](https://github.com/Tank543jq123/dsh-superagent-general/releases).
 
+### Added since v0.2.7
+
+- **DSH Session Source and the `/superagent` command**: type `/superagent <task>` in any DSH Session and the request becomes a Trigger for the SuperAgent; the result goes back to that Session. Authorization still goes through the Policy's Source allow-list (by default the sender must be added to the `dsh` Source).
+- **Superagent mode**: pick "Superagent mode" when creating a DSH Session, then just send a message as usual; replies appear as normal assistant text.
+- **Executor Session permission in runtime settings**: a `permissionPreset` dropdown (`read-only` / `workspace-write` / `danger-full-access`) in Settings → Runtime configuration, applied to every Session the plugin creates afterwards.
+- **Worker confirmation gate** (`CONFIRMATION_GATE`): before starting, the Worker restates the deliverable, scope, format, location and acceptance criteria, and verifies directories, paths, dependencies and permissions; open questions go through `human_action` first.
+- **Delegation and independent red-team review as the floor** (`DELEGATION_GATE`): tasks expected to take more than ten steps, touch several files or produce several independent conclusions must dispatch subagents; every task (including single-file fixes) gets at least one red-team subagent before delivery, and blocking findings must be resolved and rechecked before reporting ready.
+- **Three built-in method skills**: `verification` (how to prove a deliverable is done), `lessons` (fix the structure, not the prompt, the second time a class of bug appears), and `autonomy` (falsifiable completion criteria and recorded decisions for long tasks), registered on Worker Sessions.
+- **60 pstack method skills**: `skills/pstack/` bundles [pstack](https://github.com/cursor/plugins/tree/main/pstack) verbatim (60 skills, including `playbooks/`, `references/` and `scripts/` — 605 files); the `poteto-mode` entry is loaded on demand by Workers before engineering tasks. **pstack is by poteto (土豆姐)**; this repository only vendors it unchanged, and copyright and license stay with the original author — see "License and credits" below.
+- **Fixes**: replies from Superagent mode and `/superagent` are now visible in the Session (assistant text rather than a collapsed card); fixed the model selector going empty after one turn in a mode Session (requests no longer get their provider/model rewritten; legacy placeholder requests self-heal).
+
 
 ## What it is
 
@@ -229,5 +240,6 @@ MIT License. Upstream copyright and license: [LICENSE](LICENSE).
 - Official prototype: [DeepSeek Harness Team / dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype)
 - General product layer: [ZhangJia (comeonzhj) / SuperAgent-General](https://github.com/comeonzhj/SuperAgent-General)
 - Weixin Source, `permissionPreset` and this port: the maintainers of this fork
+- **pstack method skills (60)**: [poteto (土豆姐) / cursor/plugins · pstack](https://github.com/cursor/plugins/tree/main/pstack), vendored unchanged under `skills/pstack/`; copyright and license belong to the original author
 
 For step-by-step setup, read [`SETUP.md`](SETUP.md); for the detailed port record, read [`docs/009-general-upgrade.md`](docs/009-general-upgrade.md).
