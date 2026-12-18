@@ -1,4 +1,6 @@
 import { bundledSkills } from '../src/app/skill-files.ts'
+import { pstackSkills } from '../src/app/pstack-skills.ts'
+import { packagePath } from '../src/infra/paths.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { bindScopeParent } from '@deepseek-ai/dsh-scope'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -40,6 +42,8 @@ let runtime: Runtime
 const viewsOf = (value: Runtime) => ({ store: value.store, sources: value.sources, links: value.links() })
 const overviewOf = (value: Runtime) => overview(viewsOf(value), value.health, policyVersion(value.store.settings()), executorLoad(value.store, value.executor.activeCount()), value.setupProblem ?? value.feishuProblem)
 let directory: string
+/** The tools the fake profile registers globally; tests swap them to model profiles such as Windows' (pwsh, no bash). */
+let fixtureTools: string[]
 let controller: { create: ReturnType<typeof vi.fn>; selectModel: ReturnType<typeof vi.fn>; resolveAgent: ReturnType<typeof vi.fn>; rename: ReturnType<typeof vi.fn>; prompt: ReturnType<typeof vi.fn>; inspect: ReturnType<typeof vi.fn> }
 type RegisteredTool = { name: string; output: { render: (args: unknown, result: unknown) => unknown }; execute: (args: unknown, execution: { signal: AbortSignal }) => Promise<unknown> }
 let tools: Map<string, Map<string, RegisteredTool>>
@@ -48,6 +52,9 @@ let sections: Map<string, Section>
 type Guard = (execution?: { name: string; arguments: unknown }) => string | undefined
 let guards: Map<string, Guard>
 let restricts: Map<string, unknown[]>
+/** What Sessions registered in the fake `skills` service, per Session. */
+type RegisteredSkill = { name: string; description: string; content: string; source?: string; resourceBase?: { kind: string; path: string } }
+let skillRegistrations: Map<string, RegisteredSkill[]>
 type HttpHandler = (req: unknown, res: unknown) => Promise<void>
 let http: HttpHandler
 async function api(method: string, path: string): Promise<{ status: number; body: unknown }> {
@@ -153,20 +160,22 @@ beforeEach(async () => {
     [HELPERS]: `file:${workerGitConfig(directory)}\0${credentialHelper(AGENT())}\0`,
     [SCOPED]: `global\0credential.helper\n\0global\0credential.https://github.com.helper\n${credentialHelper(AGENT())}\0`,
   }
+  fixtureTools = ['bash', 'read', 'read_image', 'skill', 'job_output', 'job_list', 'job_kill', 'grep', 'web_search',
+    'ask_user_question', 'plugin_manager', 'schedule_create', 'create_goal', 'session_create', 'session_send_message', 'feishu_doc_edit']
   const ctx = new Context()
   agents = new Map()
   tools = new Map()
   sections = new Map()
   guards = new Map()
   restricts = new Map()
+  skillRegistrations = new Map()
   deliveries = vi.fn()
   controller = {
     create: vi.fn(async ({ sessionId, agentPreset }) => {
       if (agents.has(sessionId)) return
       const agentCtx = new Context()
       const preset = {}
-      const inherited = ['bash', 'read', 'read_image', 'skill', 'job_output', 'job_list', 'job_kill', 'grep', 'web_search',
-        'ask_user_question', 'plugin_manager', 'schedule_create', 'create_goal', 'session_create', 'session_send_message', 'feishu_doc_edit']
+      const inherited = fixtureTools
       const sessionTools = new Map<string, RegisteredTool>()
       tools.set(sessionId, sessionTools)
       agentCtx.reflect.provide('tools', { register: (tool: RegisteredTool) => { sessionTools.set(tool.name,
@@ -181,7 +190,11 @@ beforeEach(async () => {
           restricts.set(sessionId, [...restricts.get(sessionId) ?? [], rule]); return () => {}
         }),
         guard: vi.fn((check: Guard) => { guards.set(sessionId, check); return () => {} }) })
-      agentCtx.reflect.provide('skills', { register: () => () => {} })
+      agentCtx.reflect.provide('skills', { register: (skill: RegisteredSkill) => {
+        const list = skillRegistrations.get(sessionId) ?? []
+        list.push(skill); skillRegistrations.set(sessionId, list)
+        return () => { const at = list.indexOf(skill); if (at >= 0) list.splice(at, 1) }
+      } })
       agentCtx.reflect.provide('systemPrompt', { section: (spec: Section) => { sections.set(sessionId, spec); return () => {} } })
       const inbox = { nextTurn: [] as UserMessage[], nextStep: [] as UserMessage[],
         // A pending message taken out, as DSH's inbox does by its id.
@@ -1554,6 +1567,20 @@ it('reads the main Session\'s preset from a registry with or without presetForSe
   expect(main(watch)).toMatch(/^This shell waits up to 60 seconds by default/)
 })
 
+it('registers the bundled pstack method skills for a worker Session only, each with its own folder as the resource base', async () => {
+  await runtime.sessions.ensure(runtime.masterId, directory, 'dsh-superagent orchestrator', 'orchestrator')
+  const { sessionId } = await acceptedTicket()
+  await runtime.idle()
+  const names = (id: string) => (skillRegistrations.get(id) ?? []).map(skill => skill.name)
+  // The Router gets the prompt and Source skills, but not the worker's method skills.
+  expect(names(runtime.masterId)).toContain('dsh-superagent-github')
+  expect(names(runtime.masterId).filter(name => name.startsWith('dsh-superagent-pstack-'))).toEqual([])
+  const pstack = (skillRegistrations.get(sessionId) ?? []).filter(skill => skill.name.startsWith('dsh-superagent-pstack-'))
+  expect(pstack.map(skill => skill.name)).toHaveLength(Object.keys(pstackSkills()).length)
+  expect(pstack).toContainEqual(expect.objectContaining({ name: 'dsh-superagent-pstack-poteto-mode', source: 'runtime',
+    resourceBase: { kind: 'directory', path: packagePath('skills', 'pstack', 'poteto-mode') } }))
+})
+
 it('refuses an ended ticket\'s worker its tools, and restricts the main Session to the tools it may use', async () => {
   const { ticket, sessionId } = await acceptedTicket()
   expect(guards.get(sessionId)!()).toBeUndefined()
@@ -1563,6 +1590,15 @@ it('refuses an ended ticket\'s worker its tools, and restricts the main Session 
   // A worker keeps only the profile's work tools: none that ask a person, change the profile, schedule or start work outside
   // the worker slots, reach other Sessions or edit documents, whenever they were registered.
   expect(restricts.get(sessionId)).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill'] }])
+})
+
+it('restricts the main Session to the shell tool the profile registers, so a Windows profile (pwsh, no bash) works', async () => {
+  fixtureTools = ['pwsh', 'read', 'read_image', 'skill', 'job_output', 'job_list', 'job_kill']
+  agents.clear(); tools.clear(); sections.clear(); guards.clear(); restricts.clear()
+  runtime = await restart()
+  await runtime.ready
+  await runtime.sessions.ensure(runtime.masterId, directory, 'dsh-superagent orchestrator', 'orchestrator')
+  expect(restricts.get(runtime.masterId)).toEqual([{ allow: ['skill', 'pwsh', 'read', 'read_image', 'job_output', 'job_list', 'job_kill'] }])
 })
 
 it('gives an explicit ticket\'s worker a prompt without the limits of an inferred Mandate', async () => {

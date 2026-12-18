@@ -1,18 +1,23 @@
 # dsh-superagent-general
 
-> **平台支持**：Linux / macOS 已实测。**Windows 是未验证方案** —— 代码里已做出平台分叉（见 `src/infra/platform.ts`），但没有在真实 Windows 上跑过测试，不承诺可用。
+> **平台支持**：Linux / macOS 已实测。**Windows 为部分验证** —— 插件在真实 Windows 上已跑通 DSH 会话来源、Superagent 模式与正文回复（见 `src/CHANGELOG.md`），但 `pnpm test` 仍有一批因 POSIX 假设（`sleep`、`sh` 垫片、权限位）导致的既有失败，暂不承诺全部功能可用。
 
 **简体中文** | [English](README.en.md)
 
-> 面向团队的通用 DSH SuperAgent：从 **GitHub、飞书、微信** 接收受权请求，按 Policy 判断是否接单，在独立的 DSH Worker Session 中执行，并把结果送回原对话。
+> 面向团队的通用 DSH SuperAgent：从 **GitHub、飞书、微信、DSH 会话、本地目录或 HTTP** 接收受权请求，按 Policy 判断是否接单，在独立的 DSH Worker Session 中执行，并把结果送回原对话。新建 DSH 会话时选择「Superagent 模式」直接发消息，或在任意会话里用 `/superagent <任务>`，即可直接发起任务。
 
 本仓库是原 `dsh-superagent` 的升级发布版：保留我们原有的**微信来源**与**可配置沙箱**，引入 [SuperAgent-General](https://github.com/comeonzhj/SuperAgent-General) 的通用产品层（中文提示词、飞书应用 SDK、面板与语言、关键词过滤、完整测试）。领域内核 `src/core` 仍与官方原型基线 `8c32a9d` 一致。
+
+## 最近更新
+
+当前版本 **0.2.7** · 完整记录见 [src/CHANGELOG.md](src/CHANGELOG.md) · [GitHub Releases](https://github.com/Tank543jq123/dsh-superagent-general/releases)。
+
 
 ## 这是什么
 
 `dsh-superagent-general` 是一个 DSH（DeepSeek Harness）插件，不是另一个独立 Agent 框架：
 
-- **三种来源**：GitHub 用于跟踪和评审；微信用于可信的日常指令；飞书可选，走应用 SDK 长连接。
+- **多种来源**：GitHub 用于跟踪和评审；微信用于可信的日常指令；飞书可选，走应用 SDK 长连接；DSH 会话、本地目录与 HTTP 提供无需账号的入口（新建 DSH 会话时选择「Superagent 模式」直接发消息，或输入 `/superagent <任务>`）。
 - **两层准入**：代码层的名单、准入表、关键词先过滤；模型只在 Policy 规则内做研判。
 - **授权即数据**：接受请求时生成不可变的 Mandate，记录来源、范围、命中规则与 Policy 版本；Worker 只受它约束。
 - **一单一 Session**：每个工单有自己的 DSH Worker Session 和目录，报告通过持久发件箱回到来源对话。
@@ -38,7 +43,7 @@ pnpm check                         # typecheck + tests + build
 pnpm pack --pack-destination dist  # 生成可安装的 .tgz
 ```
 
-在 DSH 插件页安装 `dist/dsh-superagent-0.2.2.tgz`，启用 bundle `dsh-superagent`，然后重启对应的 DSH profile。
+在 DSH 插件页安装 `dist/dsh-superagent-0.2.7.tgz`，启用 bundle `dsh-superagent`，然后重启对应的 DSH profile。
 
 ### 配置
 
@@ -52,6 +57,9 @@ pnpm pack --pack-destination dist  # 生成可安装的 .tgz
     permissionPreset: workspace-write
 ```
 
+`permissionPreset` 是插件创建的每个 Session（执行器、主 Session 等）的权限预设，默认 `workspace-write`；
+也可以直接在面板 **设置 → 运行配置 → 执行器 Session 的权限** 里修改，保存后对之后新建的 Session 生效，已有 Session 保持不变。
+
 首次打开侧边栏 **SuperAgent**，按顺序配置：
 
 1. **来源**：GitHub（仓库、执行账号）、微信（扫码登录、是否接收私聊/群聊）、飞书（APP_ID/APP_SECRET，需先启用 `dsh-superagent-feishu`）。
@@ -59,6 +67,7 @@ pnpm pack --pack-destination dist  # 生成可安装的 .tgz
 3. **评估**：默认 `observe` 只记录研判；确认行为符合预期后再切 `auto`。
 4. **执行**：Worker 模型、并发数、任务目录、prepare 命令与命令限制。
 5. **提示词**：团队沟通/范围/交付要求，以及按需加载的团队技能。
+   Worker 另内置 60 个 pstack 方法技能（`dsh-superagent-pstack-*`），工程任务以 `dsh-superagent-pstack-poteto-mode` 为入口按需加载；Router 不注册。
 
 ### 使用
 
@@ -66,6 +75,7 @@ pnpm pack --pack-destination dist  # 生成可安装的 .tgz
 - 在微信里给机器人发一条指令，或在 GitHub Issue/PR 里 @ 执行账号；新请求会生成候选，Router 判断后创建工单。
 - 工单详情可以打开真实的 `worker-…` Session，查看推理、工具调用和交付过程。
 - 结果通过来源对话返回；长任务、阻塞、需要决策时使用结构化报告与 `human_action`。
+- Worker 开工前会先确认需求与环境（不明确时用 `human_action` 提问），并先判定能否把任务切给 subagent；**每个任务（含单文件小修）交付前都必须过红队独立审阅**，报告首行写明派工与红队情况。
 
 ### 微信入口
 
@@ -86,13 +96,28 @@ node scripts/weixin-login.mjs --state-dir /absolute/path/to/superagent-data
 3. 在飞书后台开启机器人、长连接、接收消息事件与相应权限，发布应用。
 4. 重启并检查 health；真实收发需要自己的应用权限完成联调。
 
-## 三种来源
+### DSH 会话入口
+
+**Superagent 模式**：在 DSH 新建会话时把模式选为「Superagent 模式」（agent preset id `dsh-superagent-mode`），
+然后像平时一样发消息。消息会留在会话记录里，并作为来源 `dsh` 的请求交给 Superagent（路由、评估、工单与其它来源一致）；
+处理结果以普通助手回复显示在原会话中（本地流打印，不调用模型），这个会话自己不运行模型。
+
+在任意 DSH 会话里输入 `/superagent <任务>` 也能发起同样的请求，适合临时交办。处理结果以「Superagent 回复」卡片显示回原会话，
+不会唤醒该会话自己的模型。
+
+首次使用要在 **评估 → 来源准入** 的 DSH 会话部分把 `dsh-user` 加入允许名单（来源配置里的 `senderId` 默认即 `dsh-user`）。
+该入口由 `dsh-superagent-dsh` 插件条目注册，默认启用、无需任何账号。它依赖宿主提供的 `commands` 与 `agents` 服务。
+
+## 来源
 
 | 来源 | 入口 | 典型用途 | 默认 |
 |---|---|---|---|
 | GitHub | Issue / PR 评论、CI、审查 | 代码修改、评审、交付 PR | 开启 |
 | 微信 | 所有者私聊、可选群聊 | 调研、写作、翻译、文件、开发指令 | 开启 |
 | 飞书 | 私聊、群聊、话题线程 | 团队协作与飞书文档/知识库 | 关闭，配置后启用 |
+| DSH 会话 | 新建会话选「Superagent 模式」发消息，或会话内 `/superagent <任务>` | 在 DSH 界面直接发起任务，结果显示回同一会话 | 开启，需在来源准入加入 `dsh-user` |
+| 本地目录 | `<stateDir>/cli-inbox` 放 `.md`/`.txt` | 无账号的本地指令 | 开启，需在来源准入加入 `cli-user` |
+| HTTP | 带 token 的 `POST /dsh-superagent/...` | 脚本或其它程序派活 | 开启，token 为空时拒绝一切请求 |
 
 ## 关键设计（简版）
 

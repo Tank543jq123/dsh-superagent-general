@@ -148,6 +148,38 @@ def stop(args, intentional=True):
     print('dsh-superagent stopped. Automatic recovery is paused until start/restart.' if intentional else 'dsh-superagent stopped.')
 
 
+def systemd_unit(profile):
+    """Return the systemd user unit name managing `profile`, or None when the profile uses tmux (the default).
+
+    `DSH_SUPERAGENT_UNIT_DIR` moves the lookup, so a test can keep its own units and never reach the ones a person runs.
+    """
+    name = 'dsh-' + profile + '.service'
+    directory = Path(os.environ.get('DSH_SUPERAGENT_UNIT_DIR') or Path.home() / '.config/systemd/user')
+    return name if (directory / name).exists() else None
+
+
+def systemd_control(action, unit):
+    """Run `systemctl --user <action> <unit>`; systemd owns the process, so this survives the caller being stopped."""
+    result = subprocess.run(['systemctl', '--user', action, unit], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f'systemctl --user {action} {unit} failed: {result.stderr.strip()}')
+
+
+def await_health(args):
+    """Wait for the running service to report the runtime ready, then print status and return its exit code."""
+    deadline = time.monotonic() + args.timeout
+    while time.monotonic() < deadline:
+        current = state(args.url)
+        if processes(args.profile) and runtime_up(current):
+            code = status(args)
+            for name, detail in part_errors(current).items():
+                print(f'{name} reports an error, which a restart does not fix: {detail}')
+            return code
+        time.sleep(1)
+    status(args)
+    raise RuntimeError('Startup health check timed out; inspect journalctl --user -u dsh-' + args.profile + '.service.')
+
+
 def prune_logs(profile):
     """Retain only the newest `KEEP_LOGS` log files for `profile`."""
     name = re.compile(re.escape(f'dsh-superagent-{profile}-') + r'\d{8}-\d{6}-\d+\.log')
@@ -234,6 +266,19 @@ def main():
             return 0
         if args.action == 'status':
             return status(args)
+        unit = systemd_unit(args.profile)
+        if unit:
+            # A unit already exists, so systemd owns the process: ask it instead of managing a tmux session,
+            # which would otherwise die together with the transient scope it was spawned in.
+            if args.action == 'stop':
+                (control(args.profile) / 'manually-stopped').write_text(time.strftime('%Y-%m-%dT%H:%M:%S%z') + '\n')
+                systemd_control('stop', unit)
+                print('dsh-superagent stopped. Automatic recovery is paused until start/restart.')
+                return 0
+            systemd_control('restart' if args.action == 'restart' else 'start', unit)
+            (control(args.profile) / 'manually-stopped').unlink(missing_ok=True)
+            print(f'Using systemd unit {unit}; logs: journalctl --user -u {unit}', flush=True)
+            return await_health(args)
         if args.action in ('stop', 'restart'):
             # Only a stop keeps automatic recovery off; a restart whose stop timed out leaves it on.
             stop(args, intentional=args.action == 'stop')

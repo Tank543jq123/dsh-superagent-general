@@ -30,6 +30,22 @@ it('saves this machine\'s settings in the Deployment settings through DSH\'s con
   expect(field<HTMLInputElement>(zh.deploymentContextTimeout).value).toBe('20000')
 })
 
+it('lets the operator pick the permission preset for Sessions the plugin creates', async () => {
+  const { form, mutations } = fakeForm()
+  server.form = form
+  at({ page: 'settings', query: { group: 'deployment' } })
+  await mount()
+  const select = field<HTMLSelectElement>(zh.deploymentPermissionPreset)
+  expect(select.value).toBe('workspace-write')
+  expect([...select.options].map(option => option.value)).toEqual(['read-only', 'workspace-write', 'danger-full-access'])
+  await act(async () => {
+    select.value = 'danger-full-access'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await click(zh.save)
+  expect(mutations.at(-1)).toEqual({ revision: 1, ops: [{ op: 'set', path: ['permissionPreset'], value: 'danger-full-access' }] })
+})
+
 it('keeps a refused Deployment change as a draft, and shows the settings read-only without a writable form', async () => {
   const refusing = fakeForm(true, false)
   server.form = refusing.form

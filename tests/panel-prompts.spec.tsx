@@ -50,7 +50,7 @@ it('shows a built-in skill with the CLI notes in the full prompt, editable as a 
   expect(text()).toContain('## CLI usage')
   expect(all('.dt-preview-part[data-editable] b').map(name => name.textContent)).toEqual([zh['promptPart.skill/github']])
   await click(tab(zh.promptViewEdit))
-  for (const name of ['Bad Name', 'github']) {
+  for (const name of ['Bad Name', 'github', 'verification']) {
     await type(field<HTMLInputElement>(zh.promptAddSkill), name)
     await click(zh.promptAddSkillAction)
     expect(document.querySelector('[role="alert"]')?.textContent).toBe(zh.promptSkillNameInvalid)

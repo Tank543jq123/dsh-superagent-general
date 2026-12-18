@@ -22,6 +22,10 @@
     # Its own prefix, because the management API's same-origin fence excludes outside callers.
     - id: dsh-superagent-http
       name: dsh-superagent/http-watch
+    # DSH Session Source: type /superagent <task> in any DSH Session to submit the task;
+    # replies are injected back into that Session. Needs no account anywhere.
+    - id: dsh-superagent-dsh
+      name: dsh-superagent/dsh-watch
     # The agent preset of every Executor Session (WORKER_PRESET in src/app/sessions.ts); the main Session has its own, below.
     # It is DSH's `standard` preset with only what a worker needs, and a shell whose foreground command moves to a background job
     # after 5 seconds, so a long command does not hold back a person's message, which the Session takes at its next step. Left
@@ -203,3 +207,14 @@
                   thresholdChars: 8192
                   headChars: 4096
                   tailChars: 1024
+    # Superagent mode: a Session created under this preset hands every message to Superagent and runs no model of its own.
+    # The dsh Source's agent/pre-step listener claims the message, keeps it in the transcript, submits the Trigger and
+    # rejects the step. It carries no plugins: /superagent and the global DSH commands are all this Session needs.
+    - id: dsh-superagent-mode-preset
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: dsh-superagent-mode
+        name: Superagent 模式
+        description: 把消息直接交给 Superagent 处理，处理结果会回到本会话；本会话自己不运行模型。
+        order: 92
+        plugins: []

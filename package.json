@@ -4,7 +4,7 @@
   "license": "MIT",
   "version": "0.2.7",
   "private": true,
-  "description": "A general proactive agent for DeepSeek Harness: GitHub, Feishu and Weixin Sources, Policy-gated tickets, and one DSH Session per ticket.",
+  "description": "A general proactive agent for DeepSeek Harness: DSH Session, CLI inbox, HTTP, GitHub, Feishu and Weixin Sources, Policy-gated tickets, and one DSH Session per ticket.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -20,7 +20,8 @@
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
     "./cli-watch": "./lib/cli-watch.js",
-    "./http-watch": "./lib/http-watch.js"
+    "./http-watch": "./lib/http-watch.js",
+    "./dsh-watch": "./lib/dsh-watch.js"
   },
   "files": [
     "lib",

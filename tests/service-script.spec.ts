@@ -26,7 +26,7 @@ const processes = (...lines: string[]) => writeFileSync(join(root, 'ps.txt'), li
 const started = (...lines: string[]) => writeFileSync(join(root, 'ps-started.txt'), lines.map(line => `${line}\n`).join(''))
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'service script '))
-  mkdirSync(join(root, 'scripts')); mkdirSync(join(root, 'bin'))
+  mkdirSync(join(root, 'scripts')); mkdirSync(join(root, 'bin')); mkdirSync(join(root, '.config', 'systemd', 'user'), { recursive: true })
   copyFileSync(join(import.meta.dirname, '..', 'scripts', 'dsh-superagent'), join(root, 'scripts', 'dsh-superagent'))
   processes()
   program('ps', `list='${root}/ps.txt'; [ -f '${root}/launched' ] && [ -f '${root}/ps-started.txt' ] && list='${root}/ps-started.txt'
@@ -40,6 +40,8 @@ done < "$list"`)
   program('tmux', `for a in "$@"; do printf '%s\\n' "$a"; done >> '${root}/tmux.log'; echo --- >> '${root}/tmux.log'\n`
     + `case "$1" in has-session) exit 1;; new-*) touch '${root}/launched'; cat '${root}/pane';; esac`)
   program('dsh', 'exit 0')
+  // Log systemctl invocations instead of reaching the units a person runs: a test may never stop a real service.
+  program('systemctl', `printf '%s\\n' "$*" >> '${root}/systemctl.log'`)
 })
 afterEach(() => {
   server?.close(); server = undefined
@@ -49,7 +51,8 @@ afterEach(() => {
 })
 function run(...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise(resolve => execFile('python3', [join(root, 'scripts', 'dsh-superagent'), ...args],
-    { env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}`, DSH_SUPERAGENT_PROFILE: '', DSH_SUPERAGENT_URL: '' },
+    { env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}`, DSH_SUPERAGENT_PROFILE: '', DSH_SUPERAGENT_URL: '',
+      DSH_SUPERAGENT_UNIT_DIR: join(root, '.config', 'systemd', 'user') },
       timeout: 20_000 },
     (error, stdout, stderr) => resolve({ code: typeof error?.code === 'number' ? error.code : 0, stdout, stderr })))
 }
@@ -77,6 +80,12 @@ it('keeps a stop per profile', async () => {
   expect(await status('two')).toMatchObject({ manually_stopped: false })
   const skipped = await run('--respect-stop', 'start', '--profile', 'one')
   expect(skipped).toMatchObject({ code: 0, stdout: expect.stringContaining('Intentional stop is active') })
+})
+it('stops the profile\'s unit through systemd when one exists, without reaching a unit a person runs', async () => {
+  writeFileSync(join(root, '.config', 'systemd', 'user', 'dsh-superagent.service'), '[Service]\n')
+  expect(await run('stop')).toMatchObject({ code: 0, stdout: expect.stringContaining('Automatic recovery is paused') })
+  expect(readFileSync(join(root, 'systemctl.log'), 'utf8').trim().split('\n')).toEqual(['--user stop dsh-superagent.service'])
+  expect(existsSync(join(control('superagent'), 'manually-stopped'))).toBe(true)
 })
 it('takes no `dsh plugin` command of the profile for its service', async () => {
   const service = sleeper()

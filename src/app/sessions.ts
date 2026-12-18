@@ -14,6 +14,7 @@ import type { Effects } from './effects.ts'
 import type { Variable } from './execution-environment.ts'
 import { RetryHealth } from './retry-health.ts'
 import { initializeRoleModel } from './role-models.ts'
+import { pstackSkills, PSTACK_SKILL_PREFIX } from './pstack-skills.ts'
 import { bundledSkills } from './skill-files.ts'
 import { SKILL_PREFIX, type PromptVersion, type Prompts } from './prompts.ts'
 import type { Store } from './store.ts'
@@ -44,7 +45,7 @@ export interface SessionsHost {
  * What Sessions registered for an agent it decorated: the releases of its prompt section, tools and skill scope, the scope
  * its skills are registered in, and the skills of one prompt revision; for a worker's subagent, only its tool limits.
  */
-interface SessionBinding { disposers: (() => void)[]; scope?: Context; skills?: { revision: number; dispose: () => void }; subagent?: true }
+interface SessionBinding { disposers: (() => void)[]; scope?: Context; skills?: { revision: number; dispose: () => void }; worker?: true; subagent?: true }
 
 /** The agent presets Executor Sessions and the main Session are created with, which the bundle's patch defines. */
 export const WORKER_PRESET = 'dsh-superagent-worker', ROUTER_PRESET = 'dsh-superagent-router'
@@ -60,13 +61,32 @@ declare module '@deepseek-ai/cordis' {
  * changes the profile, schedules work or starts goals outside the worker slots, the pause and a person's hold, starts or
  * messages other Sessions, or edits documents.
  */
+/** Fixed worker-only gate appended before the delegation gate: confirm the requested outcome and the environment first. */
+const CONFIRMATION_GATE = '\n## 开工前确认（强制）\n'
+  + '动手（写文件、建目录、改动或派工）之前，先确认两点：① 需求：用自己的话说清要交付什么、范围/格式/位置/验收；② 环境：工作目录与读写权限、已有资料、所需工具/依赖/账号是否足够。\n'
+  + '任一项不明确、含义开放（如「建个规范/出个方案」未说对象、深度或放哪）或有缺项时，先用 orchestrator_report human_action 向发起人提出一个具体确认问题（需求复述 + 要拍板或提供的点），得到答复后再开工；不得先写草稿再问。\n'
+  + '两项都明确且已核实（或用只读工具可直接核实），或只是单文件小修、简单问答时，直接执行，不要反复确认。\n'
 /** Fixed worker-only gate appended after the composed prompt: delegation is a preflight, and the report states it. */
 const DELEGATION_GATE = '\n## 开工前派工检查（强制）\n'
   + '开始执行前，先把任务切成互不依赖的块。若这样的块有 2 个或更多，必须先用一条消息派对应数量的 subagent，你自己只做决策、依赖、汇总和最终验证；不得先顺序做完再补派。\n'
-  + '单文件/单点小修可以直接做，但报告第一行必须写 `派工：无（理由）`；有派工时写 `派工：N 个（谁做什么）`。\n'
+  + '以下情况一律按可切块处理：预计超过十步工具调用；产出两份及以上文件或多个独立结论；任务里存在可独立交给另一个 agent 的环节（资料收集与核对、起草、独立审阅、验证）。写作/规范/方案/报告类任务即使主体自己写，也必须派至少 1 个 subagent 做资料核对或独立审阅，且派工在开工第一批动作里发生；不必先读完全部上下文，查资料/核环境可直接派。\n'
+  + '红队独立审阅是最低要求：每个任务（包括单文件/单点小修、简单交付物）在交付前都必须至少派 1 个 subagent 做红队独立审阅，专门挑错而不是复核认可。红队要自己打开真实产物与证据（文件、命令输出、路径、回读结果），逐条核对需求覆盖、事实与数据、遗漏与风险，报告给出「阻断 / 建议」分级与证据；主体必须处理所有阻断项并复查，无法处理要如实写进报告。不得省掉红队审阅。\n'
+  + '单文件/单点小修可以直接做主体，但同样必须派红队审阅；报告第一行必须写 `派工：N 个（谁做什么，含红队审阅）`，未写或未派红队视为流程违规。\n'
   + '子 Agent 的 approvalPolicy 固定 never，需要审批的操作不要派给子 Agent，留给自己或报告。'
+/** The main Session's tools: skills, readable files, shell jobs, and the shell the profile registers (bash on POSIX, pwsh on Windows). */
+const ROUTER_TOOLS = ['skill', 'bash', 'pwsh', 'read', 'read_image', 'job_output', 'job_list', 'job_kill']
 const WORK_TOOLS = ['read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash', 'pwsh', 'job_output', 'job_list', 'job_kill', 'web_search',
-  'web_fetch', 'skill', 'todo_write', 'subagent', 'list_subagent_models', 'send_message', 'list_agents', 'interrupt_agent']
+  'web_fetch', 'skill', 'todo_write', 'subagent', 'list_subagent_models', 'send_message', 'list_agents', 'interrupt_agent',
+  // 书阁：Worker 需要真正调用手册（目录注入只是提示，工具被过滤就查不了正文/出处）。
+  'manual_toc', 'manual_read', 'manual_recall', 'manual_trace', 'manual_mount', 'manual_unmount', 'manual_distill',
+  // computer-use：Worker 需要真正看屏幕/操作桌面时，不能只靠书阁/浏览器工具。
+  'computer_screenshot', 'computer_mouse', 'computer_keyboard', 'computer_ocr']
+/**
+ * MCP 工具按**前缀**放行。MCP 工具名由 server 在运行时提供（`mcp__<serverName>__<tool>`），
+ * 不能在 WORK_TOOLS 里静态列举，所以单独维护一份前缀表。
+ * 只列明确的 server，不用通配 —— 否则装上任何 MCP 都会自动进 worker 视野。
+ */
+const WORK_MCP_PREFIXES = ['mcp__memory__']
 /** What the main Session is told when it would wait: what it waits for comes to it, and a waiting step holds back the next. */
 const NO_WAIT = 'Reports, follow_up notices, new candidates and a background job\'s end with its output arrive by themselves as messages; '
   + 'end the turn instead of waiting for them.'
@@ -243,7 +263,7 @@ export class Sessions {
     const master = agent.id === host.masterId
     const ticket = master ? undefined : this.ticketOf(agent)
     if (!master && !ticket) { this.limitSubagent(agent); return }
-    const binding: SessionBinding = { disposers: [] }
+    const binding: SessionBinding = master ? { disposers: [] } : { disposers: [], worker: true }
     this.bindings.set(agent, binding)
     this.retryHealth.restore(agent.id, agent.session.snapshotEvents())
     if (agent.status === 'idle') this.retryHealth.clear(agent.id)
@@ -253,7 +273,7 @@ export class Sessions {
       const version = this.promptFor(agent, context.signal !== undefined)
       const current = ticket && host.store.tickets.get(ticket.id)
       const composed = host.prompts.compose(version.config, master ? 'orchestrator' : 'worker', current ? host.environment(current) : undefined)
-      return `[dsh-superagent prompt revision ${version.revision}]\n${composed}\n${current ? mandateInstructions(current.mandate) : ''}` + (master ? '' : DELEGATION_GATE)
+      return `[dsh-superagent prompt revision ${version.revision}]\n${composed}\n${current ? mandateInstructions(current.mandate) : ''}` + (master ? '' : CONFIRMATION_GATE + DELEGATION_GATE)
     }, ...(master ? { complete: true } : {}) }))
     // A recreated skill scope (e.g. after the skills service restarts) starts empty, so reset `binding.skills` before rebinding.
     const skillScope = agent.ctx.inject(['skills'], scope => {
@@ -268,7 +288,9 @@ export class Sessions {
     const register = this.registerTool(agent, binding)
     for (const tool of host.tools(agent, ticket)) register(tool.name, tool.description, tool.schema, tool.execute)
     if (master) {
-      binding.disposers.push(agent.ctx.tools.restrict({ allow: ['skill', 'bash', 'read', 'read_image', 'job_output', 'job_list', 'job_kill'] }),
+      // Name only tools the profile actually registers: Windows profiles have pwsh and no bash.
+      const allow = ROUTER_TOOLS.filter(name => agent.ctx.tools.get(name, scopeParentOf(agent)))
+      binding.disposers.push(agent.ctx.tools.restrict({ allow }),
         agent.ctx.tools.guard(execution => noWait(execution, () => this.routed(agent))))
     } else {
       // An Executor Session keeps the profile's work tools it has, which DSH requires to be known; its own tools are not masked.
@@ -298,6 +320,20 @@ export class Sessions {
     const store = this.host.store
     const parent = scopeParentOf(agent)
     const allow = WORK_TOOLS.filter(name => agent.ctx.tools.get(name, parent))
+    // 追加命中前缀的 MCP 工具；schemas(parent) 取的是继承面（含 preset 工具），只用名字。
+    // fail-closed：工具面不可枚举（老版本/测试替身没有 schemas）时就不放行 MCP 工具，
+    // 既不让 worker 意外拿不到原有工具，也不让构造失败把整条 workOnly 打断。
+    let mcpAllow: string[] = []
+    if (WORK_MCP_PREFIXES.length && typeof agent.ctx.tools.schemas === 'function') {
+      try {
+        mcpAllow = agent.ctx.tools.schemas(parent)
+          .map(tool => tool.name)
+          .filter(name => WORK_MCP_PREFIXES.some(prefix => name.startsWith(prefix)) && agent.ctx.tools.get(name, parent))
+      } catch {
+        mcpAllow = []
+      }
+    }
+    allow.push(...mcpAllow)
     return [agent.ctx.tools.restrict({ allow }), agent.ctx.tools.guard(() => {
       const current = store.tickets.get(ticketId)
       return !current || !liveTicket(current) ? 'Ticket ended; new work needs a new authorized ticket' : undefined
@@ -325,11 +361,19 @@ export class Sessions {
     previous?.dispose()
     const disposers: (() => void)[] = []
     for (const [name, content] of this.host.prompts.skills(version.config)) {
-      const bundled = name === 'feishu' || name === 'github' ? bundledSkills[name] : undefined
+      const bundled = Object.hasOwn(bundledSkills, name) ? bundledSkills[name as keyof typeof bundledSkills] : undefined
       const body = version.config.skills[name] ?? ''
       const description = bundled?.description ?? (body.replace(/\s+/g, ' ').slice(0, 120) || 'Custom dsh-superagent operational skill.')
       disposers.push(scope.skills.register({ name: `${SKILL_PREFIX}${name}`, description, content, source: 'runtime',
         ...(bundled ? { resourceBase: { kind: 'directory' as const, path: dirname(bundled.path) } } : {}) }))
+    }
+    // Workers also get the bundled pstack method skills. Its `playbooks/`, `references/` and `worker.md` are read from
+    // each skill's own folder, so the resource base is that folder. The Router neither needs nor gets them.
+    if (binding.worker) {
+      for (const skill of Object.values(pstackSkills())) {
+        disposers.push(scope.skills.register({ name: `${PSTACK_SKILL_PREFIX}${skill.name}`, description: skill.description, content: skill.content,
+          source: 'runtime', resourceBase: { kind: 'directory' as const, path: dirname(skill.path) } }))
+      }
     }
     binding.skills = { revision: version.revision, dispose: () => { disposers.forEach(dispose => dispose()) } }
   }

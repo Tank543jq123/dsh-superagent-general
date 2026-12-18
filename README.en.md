@@ -1,18 +1,23 @@
 # dsh-superagent-general
 
-> **Platform support**: verified on Linux and macOS. **Windows is an unverified proposal** — the code branches by platform (see `src/infra/platform.ts`), but its tests have never run on real Windows and availability is not promised.
+> **Platform support**: verified on Linux and macOS. **Windows is partially verified** — the plugin has run on real Windows (DSH Session Source, Superagent mode and assistant-style replies, see `src/CHANGELOG.md`), but `pnpm test` still has a set of pre-existing failures caused by POSIX assumptions (`sleep`, `sh` shims, permission bits), so full availability is not promised.
 
 [简体中文](README.md) | **English**
 
-> A general-purpose DSH SuperAgent for a team: it receives authorized requests from **GitHub, Feishu and Weixin**, decides under a Policy whether to take them, executes each Ticket in its own DSH Worker Session, and delivers the result back to the source conversation.
+> A general-purpose DSH SuperAgent for a team: it receives authorized requests from **GitHub, Feishu, Weixin, DSH Sessions, a local folder or HTTP**, decides under a Policy whether to take them, executes each Ticket in its own DSH Worker Session, and delivers the result back to the source conversation. Pick **Superagent mode** for a new DSH Session and just send a message, or type `/superagent <task>` in any DSH Session, to start a task directly.
 
 This repository is the upgraded release of the original `dsh-superagent`: it keeps our **Weixin Source** and **configurable sandbox**, and adopts the product layer of [SuperAgent-General](https://github.com/comeonzhj/SuperAgent-General) (Chinese prompts, Feishu application SDK, panel and locales, keyword filtering, full test suite). The domain core `src/core` remains identical to the official prototype baseline `8c32a9d`.
+
+## What's new
+
+Current version **0.2.7** · Full history: [src/CHANGELOG.md](src/CHANGELOG.md) · [GitHub Releases](https://github.com/Tank543jq123/dsh-superagent-general/releases).
+
 
 ## What it is
 
 `dsh-superagent-general` is a DSH (DeepSeek Harness) plugin, not another standalone agent framework:
 
-- **Three Sources**: GitHub for tracking and review; Weixin for trusted everyday instructions; Feishu optionally over the application SDK long connection.
+- **Several Sources**: GitHub for tracking and review; Weixin for trusted everyday instructions; Feishu optionally over the application SDK long connection; DSH Sessions, a local folder and HTTP provide account-free entries (pick **Superagent mode** for a new DSH Session, or type `/superagent <task>` inside one).
 - **Two-layer admission**: code decides who may originate work and with what strength; the model assesses whether the work is worth doing, only inside the Policy rules.
 - **Authorization as data**: accepting a request creates an immutable Mandate (source, scope, matched rules, Policy version); the Worker is bounded by it.
 - **One Session per Ticket**: each Ticket gets its own DSH Worker Session and directory; reports return through a durable outbox.
@@ -38,7 +43,7 @@ pnpm check                         # typecheck + tests + build
 pnpm pack --pack-destination dist  # installable .tgz
 ```
 
-Install `dist/dsh-superagent-0.2.2.tgz` from the DSH plugin page, enable the `dsh-superagent` bundle, then restart the DSH profile.
+Install `dist/dsh-superagent-0.2.7.tgz` from the DSH plugin page, enable the `dsh-superagent` bundle, then restart the DSH profile.
 
 ### Configure
 
@@ -51,6 +56,9 @@ Deployment-level settings live in the profile patch:
     # read-only | workspace-write | danger-full-access
     permissionPreset: workspace-write
 ```
+
+`permissionPreset` is the permission preset for every Session this plugin creates (Executor, main Session, and so on), default `workspace-write`;
+it can also be changed in the panel under **Settings → Runtime → Executor Session permissions**. A change applies to Sessions created afterwards; existing Sessions keep their preset.
 
 Open **SuperAgent** in the sidebar and configure, in order:
 
@@ -66,6 +74,7 @@ Open **SuperAgent** in the sidebar and configure, in order:
 - Send an instruction to the Weixin bot, or mention the agent account in a GitHub Issue/PR. A candidate is created; the Router decides and opens a Ticket.
 - A Ticket page opens the real `worker-…` Session, including reasoning, tool calls and delivery.
 - Results return to the source conversation; structured reports and `human_action` handle blockers and decisions.
+- Before starting, a Worker confirms the requirements and environment (asking via `human_action` when unclear) and checks whether the work can be split among subagents; **every task, including small fixes, passes an independent red-team review before delivery**, and the report's first line states the dispatch and review.
 
 ### Weixin
 
@@ -86,6 +95,18 @@ The Feishu plugin is disabled by default. To use it:
 3. Enable the bot, long connection, message events and permissions in the Feishu developer console, then publish the app.
 4. Restart and check health. Real traffic requires your own app permissions and integration testing.
 
+### DSH Session entry
+
+**Superagent mode**: choose **Superagent mode** (agent preset id `dsh-superagent-mode`) when creating a DSH Session, then send messages as usual.
+Each message stays in the Session transcript and enters Superagent as source `dsh` (same routing, assessment and tickets as any other Source);
+the result is printed into the Session as a normal assistant reply (a local stream, no model call), and this Session runs no model of its own.
+
+Typing `/superagent <task>` in any DSH Session submits the same kind of request for a one-off hand-off. Its reply is appended to that Session as a 「Superagent 回复」 card,
+and the Session's own model is not woken.
+
+Add `dsh-user` (the default `senderId`) to the allowed list of the DSH Session part under **Eval → Source admission** before first use.
+The entry is registered by the `dsh-superagent-dsh` plugin row, enabled by default and needs no account. It requires the host's `commands` and `agents` services.
+
 ## Sources
 
 | Source | Entry | Typical use | Default |
@@ -93,6 +114,9 @@ The Feishu plugin is disabled by default. To use it:
 | GitHub | Issue/PR comments, CI, reviews | Code changes, review, delivery | on |
 | Weixin | Owner DMs, optional groups | Research, writing, translation, files, coding instructions | on |
 | Feishu | DMs, groups, topics | Team collaboration, Feishu docs/wiki | off until configured |
+| DSH Session | Superagent mode for a new Session, or `/superagent <task>` in a Session | Start work from the DSH UI; replies return to the same Session | on; add `dsh-user` to the source allowlist |
+| Local folder | Drop `.md`/`.txt` into `<stateDir>/cli-inbox` | Local instructions without an account | on; add `cli-user` to the source allowlist |
+| HTTP | Token-authenticated `POST /dsh-superagent/...` | Hand work over from scripts or other programs | on; an empty token refuses every request |
 
 ## Key design (brief)
 

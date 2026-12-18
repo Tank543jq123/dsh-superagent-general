@@ -34,13 +34,14 @@
 | 订阅 `runtime/subscriptions` | 两者 | 线程如何持续向工单提供消息、何时恢复工作 |
 | 回复 `runtime/replies` | 两者 | 确认、结果、直接回答和人工问题的消息协议 |
 | 派工 `runtime/dispatch` | Router | 接新单、关联、停止、忽略，以及防止重复转发 |
-| 执行 `runtime/work` | Worker | 原文读取、范围核实、后续消息处理、执行与报告 |
+| 执行 `runtime/work` | Worker | 原文读取、开工前确认需求与环境、范围核实、派工、执行与报告 |
 | 主动评估 `runtime/admission` | Router | 如何读上下文、核实意图、逐条判断接单规则 |
 | 主会话交接 `runtime/handoff/orchestrator` | Router | 及时转达人需要决定的问题，避免重复通知 |
 | 执行器交接 `runtime/handoff/worker` | Worker | 提交、更新和清除结构化人工问题 |
 | 执行环境 `runtime/environment` | 两者 | 宿主填入任务目录、配置账号等环境变量 |
 | 策略模板 `runtime/policy`、`runtime/policy/none` | Router | 宿主填入当前策略版本、主动模式和已启用规则 |
 | 飞书、GitHub 技能 `skill/feishu`、`skill/github` | 按需加载 | 来源读取与操作协议，见下文 |
+| 方法技能 `skill/verification`、`skill/lessons`、`skill/autonomy` | 按需加载 | 验证证据、教训固化、自主推进契约，见下文 |
 
 执行环境与策略模板中的占位符由宿主填充，编辑时需保留面板标明的占位符。工具名、字段名和状态值也要保持协议一致，例如 `orchestrator_report`、`human_action`、`ready`。
 
@@ -50,16 +51,33 @@
 
 技能是可被读取的说明文本。插件将技能名称和简介注册到 Router 与 Worker 的会话技能范围中，Agent 根据任务按需加载正文。正文不会全部拼进每次请求的系统提示；读取后的内容会成为该会话上下文的一部分。
 
-### 插件自带的来源技能
+### 插件自带的内置技能
+
+来源技能：
 
 - **飞书**：说明如何通过工单来源引用读取原消息、根消息、线程与分页；如何用 `orchestrator_feishu_api` 操作应用有权限访问的资源；如何保留原始消息链接并交回入口回复。配置飞书机器人后注册。
 - **GitHub**：说明 Issue、PR、审查和 CI 的读取方式、PR 与工单绑定、审查线程回复及来源交付。当前实现始终提供这一技能，Agent 在涉及 GitHub 的任务中按需读取。实际监听和仓库操作依赖 GitHub 配置与工具权限。
+
+方法技能（每个任务都可按需加载）：
+
+- **验证 `verification`**：先定可证伪的完成条件，用真实产物留证据（命令与关键输出、产物路径、写入后回读、失败到通过的测试、截图），报数字说清基线与测量方法，验证不了如实标注。准备把工单报 `ready`、交付文件或引用性能数字时加载。
+- **教训固化 `lessons`**：同一类错误第二次出现时，按架构 → 类型 → lint/CI → 测试 → 文档的杠杆顺序把它固化为结构，并维护「规则 ↔ 强制手段」对照；只写「以后注意」不算修复。复审反复指出同一问题或要把教训留在仓库里时加载。
+- **自主推进 `autonomy`**：长任务开工先定完成条件、工作目录、权限边界与逃生口；方案不明时先做 2–3 个竞争原型；连续两次修复失败时检验共享的隐含前提；多步任务在工单目录写 `decisions.tsv`。连续多轮执行或无人值守工单时加载。
 
 这些技能包含 SuperAgent 自身的协议与工具用法，随插件提供，用户无需在 DSH 全局重复安装。它们也不等同于一套覆盖整个平台所有 API 的技能库。
 
 普通调研、写作等任务可直接使用宿主已有工具。飞书 API 工具由插件提供，GitHub 的 gh 等能力取决于执行环境；技能正文自身不会安装工具、建立连接或新增权限。其他已安装技能能否使用，取决于该 DSH 会话提供的技能与权限。
 
 发布包需完整保留内置技能文件：当前加载器在启动时会读取这些资源，手动删除会导致加载失败。业务配置上无需删除技能文件来限制权限，使用来源开关和宿主权限设置即可。
+
+### pstack 方法技能（仅 Worker）
+
+插件把 pstack 的 60 个方法技能原样打包在 `skills/pstack/`（含各技能的 `playbooks/`、`references/`、`scripts/`）。Worker 会话注册它们，注册名为 `dsh-superagent-pstack-<名称>`，每个技能的 `resourceBase` 指向自己的文件夹，正文里 `../<名称>/SKILL.md`、`playbooks/`、`references/` 都按这个根读取；Router 会话不注册。
+
+- 入口是 `dsh-superagent-pstack-poteto-mode`：Worker 的默认角色提示要求工程类任务开工前先加载它，由它按任务类型指向 `architect`、`swarm`、`unslop`、`tdd`、`typescript-best-practices` 等其余技能。
+- 这 60 个技能不进入「内置段落」「技能」的编辑列表，也不能被团队技能覆盖；升级插件即更新 pstack 内容。
+- pstack 原 frontmatter 里的 `disable-model-invocation: true` 是 Cursor 斜杠命令的展示属性，插件加载时忽略它，Worker 可以正常按需加载。
+- pstack 正文提到 Cursor 专有的工具或插件（`cursor-team-kit`、Task subagent、`~/.cursor` 路径）时，按当前 DSH 会话实际的工具与工作区能力执行，不构成权限扩大。
 
 ### 自定义团队技能
 

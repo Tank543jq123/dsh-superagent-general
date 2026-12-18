@@ -11,6 +11,9 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
+/** How a delivered message enters its target Agent: next turn, the current turn, or model-only context. */
+export type DeliveryMode = 'queue' | 'steer' | { inject: string }
+
 type Seen = { ids: Set<string>; loaded?: Promise<void> }
 /** The id of the message delivered under `requestId`, the same on every retry. */
 export const messageId = (requestId: string) => MessageId(`dsh-superagent:${requestId}`)
@@ -62,8 +65,8 @@ export class AgentDelivery {
     const id = messageId(requestId)
     return (await this.history(agent)).ids.has(id) || [...agent.inbox.nextTurn, ...agent.inbox.nextStep].some(message => deliveryId(message) === id)
   }
-  /** Delivers once to the selected inbox, or injects into history without waking the agent, and flushes Session persistence before acknowledging the producer. */
-  async send(agent: Agent, requestId: string, text: string, mode: 'queue' | 'steer' | { inject: string }, signal: AbortSignal, authorize?: () => void,
+  /** Delivers once to the selected inbox, or injects into history without waking the agent; then flushes Session persistence before acknowledging the producer. */
+  async send(agent: Agent, requestId: string, text: string, mode: DeliveryMode, signal: AbortSignal, authorize?: () => void,
     accepted?: () => void): Promise<void> {
     signal.throwIfAborted()
     const seen = await this.history(agent)

@@ -47,6 +47,32 @@ import type { ResourceHost } from './resources.ts'
 import { mainTools, type MainToolsHost } from './tools/main.ts'
 import { executorTools, type ExecutorToolsHost } from './tools/executor.ts'
 
+// Lock acquisition must outlast the previous owner's stale window: a process killed with SIGKILL leaves the lock behind,
+// and a single attempt made seconds later fails while the directory is not yet reclaimable. Without the retry the new
+// process reports `Lock file is already being held`, keeps running without an orchestrator, and systemd sees it as healthy.
+const LOCK_RETRY_BUDGET_MS = 45_000
+const LOCK_RETRY_INTERVAL_MS = 1_000
+
+/** Sleep without yielding the event loop, so the retry loop can run before the runtime is constructed. */
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+/** Acquire the state-directory lock, retrying while a predecessor's lock ages past `stale`. */
+function lockStateDir(stateDir: string, options: { stale: number, onCompromised: (error: Error) => void }): () => void {
+  const deadline = Date.now() + LOCK_RETRY_BUDGET_MS
+  for (;;) {
+    try {
+      return lockSync(stateDir, options)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== 'ELOCKED' && code !== 'EEXIST') throw error
+      if (Date.now() + LOCK_RETRY_INTERVAL_MS > deadline) throw error
+      sleepSync(LOCK_RETRY_INTERVAL_MS)
+    }
+  }
+}
+
 // Source plugins interact with dsh-superagent exclusively through the `SourceHost` service interface.
 declare module '@deepseek-ai/cordis' { interface Context { orchestrator: SourceHost } }
 const now = (): string => new Date().toISOString()
@@ -90,7 +116,7 @@ export class Runtime extends Service implements SourceHost {
     // Lock the state directory before opening the database so another process cannot migrate or write concurrently.
     mkdirSync(machine.stateDir, { recursive: true, mode: 0o700 })
     const compromised = (error: Error) => { this.runtimeHealth.set({ state: 'error', detail: error.message }); this.stopped.abort() }
-    const release = lockSync(machine.stateDir, { stale: 30_000, onCompromised: compromised })
+    const release = lockStateDir(machine.stateDir, { stale: 30_000, onCompromised: compromised })
     this.releaseLock = async () => { release() }
     let opened: Store | undefined
     try {

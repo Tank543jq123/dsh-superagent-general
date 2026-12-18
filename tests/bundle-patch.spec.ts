@@ -31,7 +31,8 @@ it('defines the worker preset Executor Sessions run under, with a shell that mov
   // The channel set is part of the contract: a Source that is not mounted cannot
   // deliver anything, so a row added or dropped here has to be a deliberate change.
   expect(rows.map(row => row.id)).toEqual(['dsh-superagent', 'dsh-superagent-github', 'dsh-superagent-feishu', 'dsh-superagent-weixin',
-    'dsh-superagent-cli', 'dsh-superagent-http', 'dsh-superagent-worker-preset', 'dsh-superagent-router-preset'])
+    'dsh-superagent-cli', 'dsh-superagent-http', 'dsh-superagent-dsh', 'dsh-superagent-worker-preset', 'dsh-superagent-router-preset',
+    'dsh-superagent-mode-preset'])
   const preset = presetOf(rows, WORKER_PRESET)
   expect(preset.id).toBe(WORKER_PRESET)
   const plugins = flat(preset.plugins)
@@ -72,4 +73,13 @@ it('defines the router preset the main Session runs under: the worker\'s 5-secon
     '@deepseek-ai/dsh-tool-todo', '@deepseek-ai/dsh-tool-ask-user', '@deepseek-ai/dsh-tool-present', '@deepseek-ai/dsh-plan-mode',
     '@deepseek-ai/dsh-plugin-manager/tools', '@deepseek-ai/dsh-plugin-market/tools', '@deepseek-ai/dsh-tool-schedule', '@deepseek-ai/dsh-tool-goal',
     '@deepseek-ai/dsh-command-goal', '@deepseek-ai/dsh-tool-workflow', '@deepseek-ai/dsh-workflow-ptc']) expect(names, name).not.toContain(name)
+})
+
+it('defines Superagent mode as a selectable preset that runs no model of its own', async () => {
+  const rows = await patched()
+  const mode = presetOf(rows, 'dsh-superagent-mode')
+  expect(mode).toMatchObject({ id: 'dsh-superagent-mode', name: 'Superagent 模式', order: 92 })
+  expect(mode.plugins).toEqual([])
+  const row = rows.find(candidate => candidate.id === 'dsh-superagent-mode-preset')!
+  expect(row.name).toBe('@deepseek-ai/dsh-agent-preset')
 })

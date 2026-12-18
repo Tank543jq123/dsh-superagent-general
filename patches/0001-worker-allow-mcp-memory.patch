@@ -1,0 +1,38 @@
+diff --git a/src/app/sessions.ts b/src/app/sessions.ts
+index 1d5a6eb..c98b8be 100644
+--- a/src/app/sessions.ts
++++ b/src/app/sessions.ts
+@@ -71,6 +71,12 @@ const WORK_TOOLS = ['read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash
+   'manual_toc', 'manual_read', 'manual_recall', 'manual_trace', 'manual_mount', 'manual_unmount', 'manual_distill',
+   // computer-use：Worker 需要真正看屏幕/操作桌面时，不能只靠书阁/浏览器工具。
+   'computer_screenshot', 'computer_mouse', 'computer_keyboard', 'computer_ocr']
++/**
++ * MCP 工具按**前缀**放行。MCP 工具名由 server 在运行时提供（`mcp__<serverName>__<tool>`），
++ * 不能在 WORK_TOOLS 里静态列举，所以单独维护一份前缀表。
++ * 只列明确的 server，不用通配 —— 否则装上任何 MCP 都会自动进 worker 视野。
++ */
++const WORK_MCP_PREFIXES = ['mcp__memory__']
+ /** What the main Session is told when it would wait: what it waits for comes to it, and a waiting step holds back the next. */
+ const NO_WAIT = 'Reports, follow_up notices, new candidates and a background job\'s end with its output arrive by themselves as messages; '
+   + 'end the turn instead of waiting for them.'
+@@ -302,6 +308,20 @@ export class Sessions {
+     const store = this.host.store
+     const parent = scopeParentOf(agent)
+     const allow = WORK_TOOLS.filter(name => agent.ctx.tools.get(name, parent))
++    // 追加命中前缀的 MCP 工具；schemas(parent) 取的是继承面（含 preset 工具），只用名字。
++    // fail-closed：工具面不可枚举（老版本/测试替身没有 schemas）时就不放行 MCP 工具，
++    // 既不让 worker 意外拿不到原有工具，也不让构造失败把整条 workOnly 打断。
++    let mcpAllow: string[] = []
++    if (WORK_MCP_PREFIXES.length && typeof agent.ctx.tools.schemas === 'function') {
++      try {
++        mcpAllow = agent.ctx.tools.schemas(parent)
++          .map(tool => tool.name)
++          .filter(name => WORK_MCP_PREFIXES.some(prefix => name.startsWith(prefix)) && agent.ctx.tools.get(name, parent))
++      } catch {
++        mcpAllow = []
++      }
++    }
++    allow.push(...mcpAllow)
+     return [agent.ctx.tools.restrict({ allow }), agent.ctx.tools.guard(() => {
+       const current = store.tickets.get(ticketId)
+       return !current || !liveTicket(current) ? 'Ticket ended; new work needs a new authorized ticket' : undefined

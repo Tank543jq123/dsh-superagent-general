@@ -52,10 +52,13 @@ const RULES: [rule: string, file: string, says: string[], gone?: string[]][] = [
   ['GitHub integration leaves team policy configurable', 'skill github', ['审查次数', '任务要求或仓库 AGENTS.md',
     '不自动合并 PR、关闭 Issue 或改写已有提交历史'], ['git filter-branch', '200 lines', 'three review rounds']],
   ['Feishu SDK replies do not assume a CLI transport', 'replies', ['应用 SDK 模式发送文本'], ['CLI Markdown-to-rich-text transport']],
+  ['Verification rests on produced evidence', 'skill verification', ['构建通过、编译成功、看起来对，都不是证据', '结论只允许三种：通过、未通过、无法判定']],
+  ['Recurring corrections become structural fixes', 'skill lessons', ['同类发生两次才算一类', '只写「以后注意」不算修复']],
+  ['Autonomy keeps a deterministic exit', 'skill autonomy', ['逃生口：卡住时停下来', '每轮都能运行的检查']],
   ['Removed rules stay removed', '*', [], ['at most three investigation/implementation rounds', 'continue dispatch until explicitly instructed', 'page-size']],
 ]
 const textOf = (file: string) => file === '*' ? composePrompt(defaultPrompts(), 'orchestrator') + composePrompt(defaultPrompts(), 'worker')
-  : file.startsWith('skill ') ? bundledSkills[file.slice(6) as 'github' | 'feishu'].content : promptFile(file)
+  : file.startsWith('skill ') ? bundledSkills[file.slice(6) as keyof typeof bundledSkills].content : promptFile(file)
 it.each(RULES)('%s (%s)', (_rule, file, says, gone = []) => {
   const text = textOf(file)
   for (const words of says) expect(text).toContain(words)
