@@ -18,3 +18,14 @@ export function packageRoot(): string {
   throw new Error('dsh-superagent package root not found')
 }
 export const packagePath = (...parts: string[]): string => join(packageRoot(), ...parts)
+let cachedVersion: string | undefined
+/** Version of the package this process is actually running, not the one named in a profile manifest. */
+export function packageVersion(): string {
+  if (cachedVersion !== undefined) return cachedVersion
+  try {
+    const manifest = JSON.parse(readFileSync(join(packageRoot(), 'package.json'), 'utf8')) as { version?: unknown }
+    return cachedVersion = typeof manifest.version === 'string' ? manifest.version : ''
+  } catch {
+    return cachedVersion = ''
+  }
+}

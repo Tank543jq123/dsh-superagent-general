@@ -47,6 +47,15 @@
 
 接单条件可以直接在评估页编辑。具体业务流程可以添加技能。通常无需修改内置评估协议或整个 Worker 角色。
 
+## 严谨度分档与固定门
+
+Worker 的系统提示末尾固定追加三个门（`src/app/sessions.ts` 的 `CONFIRMATION_GATE + DELEGATION_GATE + SKILL_GATE`），Router 只包含共享约定与自己的路由协议，不包含这些门。开工前 Worker 先按任务判定严谨度档位，宁高勿低；报告第一行写 `档位：<trivial|standard|rigorous> · 派工：N 个（谁做什么；红队：有/无）`（仅 Worker 报告，Router 不写）：
+
+- **trivial**：单文件且改动明确的小修、一行命令、简单问答。直接做，不派工、不做红队审阅；报告写 `pstack: 跳过（<理由>）`。需要改动后复验的任务不算 trivial。
+- **standard**：其他普通任务（常规调研/写作/整理、需要验证的单文件改动、单文件的直接编辑）。先切块，可切块就在开工第一批动作里用一条消息派 subagent；交付前必须对真实产物做 1 次真实验证（命令与输出、写入后回读、来源核对、截图）；不强制红队 subagent。
+- **rigorous**：改动涉及 2 个及以上文件；跨函数签名、架构或方案选择；原因未知的 bug 或性能问题；多步骤研究/写作/评审；或用户/路由备注要求「严谨模式」（`严谨模式：按 poteto-mode 严谨档执行`）。开工前必须用 skill 工具加载 `dsh-superagent-pstack-poteto-mode` 并按它选出的 playbook 执行；交付前必须至少派 1 个 subagent 做独立红队审阅（打开真实产物与证据，按「阻断 / 建议」分级，主体处理完所有阻断项并复查）后才能报 ready。
+- 拿不准档位时取更高档。确认门对两角色保持不变：需求或环境不明确时先通过 `human_action` 问一次，不先写草稿再问。
+
 ## 技能：按场景补充操作说明
 
 技能是可被读取的说明文本。插件将技能名称和简介注册到 Router 与 Worker 的会话技能范围中，Agent 根据任务按需加载正文。正文不会全部拼进每次请求的系统提示；读取后的内容会成为该会话上下文的一部分。
@@ -72,12 +81,13 @@
 
 ### pstack 方法技能（仅 Worker）
 
-插件把 pstack 的 60 个方法技能原样打包在 `skills/pstack/`（含各技能的 `playbooks/`、`references/`、`scripts/`）。Worker 会话注册它们，注册名为 `dsh-superagent-pstack-<名称>`，每个技能的 `resourceBase` 指向自己的文件夹，正文里 `../<名称>/SKILL.md`、`playbooks/`、`references/` 都按这个根读取；Router 会话不注册。
+插件把 pstack 的 60 个方法技能打包在 `skills/pstack/`，上游的非技能文件（许可、说明、代理与自动化配置、资源图片等）原样保存在 `upstream/pstack/`，二者都随发布包分发。`skills/pstack/UPSTREAM.lock.json` 记录上游提交与版本 `0.15.51`，以及逐文件 sha256 和「原样一致 / 已适配」标记；`scripts/pstack-sync.mjs verify` 校验，`scripts/pstack-sync.mjs diff --source <目录>` 对照上游打印明确差异（只读，不写文件）。技能源文件里的 Cursor 专有指令（`~/.cursor`、`cursor-team-kit`、`/loop`、`subagent_type`、`poteto-agent`）已适配为 DSH 的 `subagent`、`skill`、`read` 等能力。
 
-- 入口是 `dsh-superagent-pstack-poteto-mode`：Worker 的默认角色提示要求工程类任务开工前先加载它，由它按任务类型指向 `architect`、`swarm`、`unslop`、`tdd`、`typescript-best-practices` 等其余技能。
-- 这 60 个技能不进入「内置段落」「技能」的编辑列表，也不能被团队技能覆盖；升级插件即更新 pstack 内容。
-- pstack 原 frontmatter 里的 `disable-model-invocation: true` 是 Cursor 斜杠命令的展示属性，插件加载时忽略它，Worker 可以正常按需加载。
-- pstack 正文提到 Cursor 专有的工具或插件（`cursor-team-kit`、Task subagent、`~/.cursor` 路径）时，按当前 DSH 会话实际的工具与工作区能力执行，不构成权限扩大。
+- 模型技能目录里只有入口 `dsh-superagent-pstack-poteto-mode`；其余 pstack 技能与 24 条 `principle-*` 原则都不进目录，需要时按 `poteto-mode` 的内联索引，以技能基目录为基准用 read 工具读 `../<名称>/SKILL.md`，`playbooks/`、`references/` 同样按相对路径读取。Worker 的子 agent 继承同一 pstack 入口与固定提示词段。Router 会话不注册 pstack。
+- 各 pstack 技能的 `resourceBase` 指向自己的文件夹。这些技能不进入「内置段落」「技能」的编辑列表，也不能被团队技能覆盖；升级插件即更新 pstack 内容。
+- Router 获得用户可调用、模型不可调用的 `/dsh-superagent-poteto-mode` 技能：调用后在后续派工中带上路由备注 `严谨模式：按 poteto-mode 严谨档执行`，该工单按 rigorous 档执行（开工前加载入口、交付前独立红队审阅）。DSH 插件 API 没有把斜杠命令写成持久设置的钩子，因此不存在超出本次会话技能的持久自定义模式。
+- 用户级技能库 `~/.dsh/skills` 中的 pstack 副本已退役，不再重复安装；知识库同步脚本 `sync-skills.ps1` 排除 pstack 类别。pstack 只有插件内这一份字典（`skills/pstack/` + `upstream/pstack/`）。
+- pstack 正文里仍可能提到 Cursor 专有的工具或插件（`cursor-team-kit`、Task subagent、`~/.cursor` 路径）时，按当前 DSH 会话实际的工具与工作区能力执行，不构成权限扩大。
 
 ### 自定义团队技能
 

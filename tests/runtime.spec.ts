@@ -53,7 +53,7 @@ type Guard = (execution?: { name: string; arguments: unknown }) => string | unde
 let guards: Map<string, Guard>
 let restricts: Map<string, unknown[]>
 /** What Sessions registered in the fake `skills` service, per Session. */
-type RegisteredSkill = { name: string; description: string; content: string; source?: string; resourceBase?: { kind: string; path: string } }
+type RegisteredSkill = { name: string; description: string; content: string; source?: string; resourceBase?: { kind: string; path: string }; invocation?: { modelInvocable: boolean; userInvocable: boolean } }
 let skillRegistrations: Map<string, RegisteredSkill[]>
 type HttpHandler = (req: unknown, res: unknown) => Promise<void>
 let http: HttpHandler
@@ -1567,18 +1567,39 @@ it('reads the main Session\'s preset from a registry with or without presetForSe
   expect(main(watch)).toMatch(/^This shell waits up to 60 seconds by default/)
 })
 
-it('registers the bundled pstack method skills for a worker Session only, each with its own folder as the resource base', async () => {
+it('registers pstack skills for a worker Session only: poteto-mode is the sole model-invocable entry, others are hidden files', async () => {
   await runtime.sessions.ensure(runtime.masterId, directory, 'dsh-superagent orchestrator', 'orchestrator')
   const { sessionId } = await acceptedTicket()
   await runtime.idle()
   const names = (id: string) => (skillRegistrations.get(id) ?? []).map(skill => skill.name)
-  // The Router gets the prompt and Source skills, but not the worker's method skills.
+  // The Router gets the prompt and Source skills, plus its own user-invocable rigor entry, but not the worker's method skills.
   expect(names(runtime.masterId)).toContain('dsh-superagent-github')
   expect(names(runtime.masterId).filter(name => name.startsWith('dsh-superagent-pstack-'))).toEqual([])
+  const routerEntry = (skillRegistrations.get(runtime.masterId) ?? []).find(skill => skill.name === 'dsh-superagent-poteto-mode')
+  expect(routerEntry).toMatchObject({ source: 'runtime', invocation: { modelInvocable: false, userInvocable: true } })
+  expect(routerEntry!.content).toContain('严谨模式：按 poteto-mode 严谨档执行')
+  expect(routerEntry!.content).not.toContain('严谨度分档')
   const pstack = (skillRegistrations.get(sessionId) ?? []).filter(skill => skill.name.startsWith('dsh-superagent-pstack-'))
   expect(pstack.map(skill => skill.name)).toHaveLength(Object.keys(pstackSkills()).length)
   expect(pstack).toContainEqual(expect.objectContaining({ name: 'dsh-superagent-pstack-poteto-mode', source: 'runtime',
-    resourceBase: { kind: 'directory', path: packagePath('skills', 'pstack', 'poteto-mode') } }))
+    resourceBase: { kind: 'directory', path: packagePath('skills', 'pstack', 'poteto-mode') },
+    invocation: { modelInvocable: true, userInvocable: true } }))
+  // Only poteto-mode is model-invocable; every other pstack skill (including the 24 principles) is hidden and read as a file.
+  expect(pstack.filter(skill => skill.name !== 'dsh-superagent-pstack-poteto-mode')
+    .every(skill => skill.invocation?.modelInvocable === false && skill.invocation?.userInvocable === true)).toBe(true)
+  // Workers do not receive the Router's bare-prefixed entry.
+  expect(names(sessionId)).not.toContain('dsh-superagent-poteto-mode')
+  // The worker's composed prompt carries the fixed gates; the Router's carries none of them.
+  const workerPrompt = sections.get(sessionId)!.text({})
+  for (const token of ['严谨度分档', 'trivial', 'standard', 'rigorous', '档位：', '派工：0 个', 'pstack: 跳过', '## 技能路由（强制）', 'dsh-superagent-pstack-poteto-mode']) {
+    expect(workerPrompt).toContain(token)
+  }
+  const routerPrompt = sections.get(runtime.masterId)!.text({})
+  // prompts/shared.md is composed into both roles and may describe the Worker's tiers; the fixed gates themselves are
+  // appended only to Worker sessions.
+  for (const gate of ['## 开工前确认（强制）', '## 严谨度分档与派工（强制）', '## 技能路由（强制）']) {
+    expect(routerPrompt).not.toContain(gate)
+  }
 })
 
 it('refuses an ended ticket\'s worker its tools, and restricts the main Session to the tools it may use', async () => {
@@ -1745,6 +1766,12 @@ it('selects its own preset again for a main Session or worker a person switched 
   await expect(presets.select.mock.results[0]!.value).rejects.toMatchObject({ code: 'agent-preset/locked' })
 })
 
+/** Section text may be a fixed string (the subagent gate) or a render function (the composed role prompt). */
+function sectionText(id: string): string {
+  const spec = sections.get(id)!
+  return typeof spec.text === 'function' ? spec.text({}) : spec.text
+}
+
 it('gives a subagent of a worker only the worker\'s work tools, and none once the ticket ended', async () => {
   const { ticket, sessionId } = await acceptedTicket()
   // DSH creates the subagent under the standard preset, with the worker's Session as its parent.
@@ -1754,14 +1781,33 @@ it('gives a subagent of a worker only the worker\'s work tools, and none once th
   await (runtime as unknown as { ctx: Context }).ctx.parallel('agent/created', { agent: child } as never)
   expect(restricts.get('child-1')).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill'] }])
   expect(guards.get('child-1')!()).toBeUndefined()
+  // The subagent gets the same pstack skills as its worker (all 60, poteto-mode the only model-invocable entry), each
+  // with its own resource base, plus the fixed subagent prompt section with the rigor-tier note.
+  const childPstack = (skillRegistrations.get('child-1') ?? []).filter(skill => skill.name.startsWith('dsh-superagent-pstack-'))
+  expect(childPstack.map(skill => skill.name)).toHaveLength(Object.keys(pstackSkills()).length)
+  expect(childPstack.find(skill => skill.name === 'dsh-superagent-pstack-poteto-mode')).toMatchObject({
+    source: 'runtime', resourceBase: { kind: 'directory', path: packagePath('skills', 'pstack', 'poteto-mode') },
+    invocation: { modelInvocable: true, userInvocable: true } })
+  expect(childPstack.filter(skill => skill.name !== 'dsh-superagent-pstack-poteto-mode')
+    .every(skill => skill.invocation?.modelInvocable === false && skill.invocation?.userInvocable === true)).toBe(true)
+  const childPrompt = sectionText('child-1')
+  expect(childPrompt).toContain('你是一个 Worker 派出的子代理')
+  expect(childPrompt).toContain('dsh-superagent-pstack-poteto-mode')
+  expect(childPrompt).toContain('严谨度分档')
+  expect(childPrompt).toContain('trivial')
+  expect(childPrompt).toContain('standard')
+  expect(childPrompt).toContain('rigorous')
+  expect(childPrompt).not.toContain('## 严谨度分档与派工（强制）')
   runtime.engine.stopTicket(ticket.id)
   expect(guards.get('child-1')!()).toBe('Ticket ended; new work needs a new authorized ticket')
-  // Another Session's subagent is left as it is.
+  // Another Session's subagent is left as it is: no tool limits, no pstack skills, no subagent prompt section.
   await (controller.create as (options: { sessionId: string }) => Promise<void>)({ sessionId: 'child-2' })
   const other = agents.get('child-2')! as unknown as { session: { header: { parentSession?: string } } }
   other.session.header = { parentSession: 'someone-else' }
   await (runtime as unknown as { ctx: Context }).ctx.parallel('agent/created', { agent: other } as never)
   expect(restricts.get('child-2')).toBeUndefined()
+  expect(skillRegistrations.get('child-2')).toBeUndefined()
+  expect(sections.get('child-2')).toBeUndefined()
 })
 
 it('gives a subagent of a worker\'s subagent the same work tools and guard', async () => {
@@ -1775,8 +1821,56 @@ it('gives a subagent of a worker\'s subagent the same work tools and guard', asy
     await created.parallel('agent/created', { agent } as never)
   }
   expect(restricts.get('grandchild-1')).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill'] }])
+  const grandchildPstack = (skillRegistrations.get('grandchild-1') ?? []).filter(skill => skill.name.startsWith('dsh-superagent-pstack-'))
+  expect(grandchildPstack.map(skill => skill.name)).toHaveLength(Object.keys(pstackSkills()).length)
+  expect(sectionText('grandchild-1')).toContain('你是一个 Worker 派出的子代理')
   runtime.engine.stopTicket(ticket.id)
   expect(guards.get('grandchild-1')!()).toBe('Ticket ended; new work needs a new authorized ticket')
+})
+
+it('traces pstack loads, playbook reads and subagent calls per ticket Session and serves the summary at GET metrics', async () => {
+  const { sessionId } = await acceptedTicket()
+  const ctx = (runtime as unknown as { ctx: Context }).ctx
+  await (controller.create as (options: { sessionId: string }) => Promise<void>)({ sessionId: 'child-1' })
+  const child = agents.get('child-1')! as unknown as { session: { header: { parentSession?: string } } }
+  child.session.header = { parentSession: sessionId }
+  await ctx.parallel('agent/created', { agent: child } as never)
+  const emit = (id: string, type: string, data: unknown) => {
+    const session = (agents.get(id) as unknown as { session: unknown }).session
+    ctx.emit('session/event', session as never, { type, data } as never)
+  }
+  const call = (id: string, callId: string, name: string, args: unknown, isError = false) => {
+    emit(id, 'tool/call', { turn: 2, callId, name, arguments: args })
+    emit(id, 'tool/result', { message: { toolCallId: callId, isError } })
+  }
+  // A Router call without a ticket is traced in raw counts but not attributed to a ticket.
+  call(runtime.masterId, 'r1', 'skill', { name: 'dsh-superagent-github' })
+  // Worker: load poteto-mode, read a playbook, spawn a subagent, load verification.
+  call(sessionId, 'w1', 'skill', { name: 'dsh-superagent-pstack-poteto-mode' })
+  call(sessionId, 'w2', 'read', { path: 'C:\\repo\\skills\\pstack\\poteto-mode\\playbooks\\bug-fix.md' })
+  call(sessionId, 'w3', 'subagent', { prompt: 'red team' })
+  call(sessionId, 'w4', 'skill', { name: 'dsh-superagent-verification' })
+  // A subagent call under the same ticket contributes its role and counts (and records a failed result as ok: false).
+  call('child-1', 'c1', 'subagent', { prompt: 'x' }, true)
+  // Unrelated reads and skills are not tracked.
+  call(sessionId, 'w5', 'read', { path: 'C:\\repo\\README.md' })
+  call(sessionId, 'w6', 'skill', { name: 'dsh-superagent-github' })
+
+  const summary = (await api('GET', 'metrics')).body as {
+    ticketsObserved: number; pstackLoadRate: number; playbookHitRate: number; subagentUseRate: number; verificationLoadRate: number
+    reworkRate: number; raw: { calls: number; bySkill: Record<string, number>; byRole: Record<string, number>; byKind: Record<string, number>; recent: { ok: boolean; role: string; durationMs: number }[] }
+    definitions: Record<string, string>
+  }
+  expect(summary).toMatchObject({ ticketsObserved: 1, pstackLoadRate: 1, playbookHitRate: 1, subagentUseRate: 1, verificationLoadRate: 1, reworkRate: 0 })
+  expect(summary.raw.calls).toBe(7)
+  expect(summary.raw.byRole).toEqual({ router: 1, worker: 5, subagent: 1 })
+  expect(summary.raw.byKind).toEqual({ skill: 4, subagent: 2, read: 1 })
+  expect(summary.raw.bySkill).toEqual({ 'dsh-superagent-github': 2, 'dsh-superagent-pstack-poteto-mode': 1, 'dsh-superagent-verification': 1 })
+  expect(summary.raw.recent.find(record => record.role === 'subagent')).toMatchObject({ ok: false })
+  expect(summary.definitions.subagentUseRate).toContain('proxy')
+  // The records are persisted in KV, not only in memory.
+  expect(runtime.store.get(KV.telemetry.calls)?.map(record => record.kind)).toEqual(['skill', 'skill', 'read', 'subagent', 'skill', 'subagent', 'skill'])
+  expect(runtime.store.get(KV.telemetry.total)).toBe(7)
 })
 
 it('gives the Assignment a restart starts the messages the replaced one had delivered but no step took, once', async () => {

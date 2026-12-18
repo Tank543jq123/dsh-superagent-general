@@ -220,6 +220,25 @@ it('keeps the operator message, stores the Trigger and rejects the step in Super
   expect(health.dsh).toMatchObject({ state: 'ready' })
 })
 
+it('rejects a mixed batch with unrelated context messages instead of leaking a model turn', async () => {
+  const { preStep, received } = mount(CONFIG)
+  const { agent, appended } = sessionAgent(DSH_MODE_PRESET)
+  const message = userMessage('m-9', 'do the task')
+  const approval = { id: 'a-1', role: 'user', content: [{ type: 'text', text: 'The approval policy changed from "ask" to "never".' }],
+    source: { kind: 'user-approval' } }
+  let entered = false
+  const decision = await preStep()({ agent, messages: [approval, message] }, async () => {
+    entered = true
+    return { kind: 'enter', messages: [] }
+  })
+  expect(decision).toEqual({ kind: 'reject' })
+  expect(entered).toBe(false)
+  expect(received).toHaveLength(1)
+  expect(received[0]).toMatchObject({ id: 'dsh:m-9', text: 'do the task' })
+  expect(appended.map(event => (event.data as { id: string }).id)).toEqual(['a-1', 'm-9'])
+  expect(appended.every(event => (event.opts as { surfaceOp?: string })?.surfaceOp === 'append')).toBe(true)
+})
+
 it('answers a duplicate, disabled Source or empty message as a mode assistant reply', async () => {
   const duplicate = mount(CONFIG, 'duplicate')
   const { agent: dupAgent, appended: dupAppended } = sessionAgent(DSH_MODE_PRESET)

@@ -161,7 +161,15 @@ const stateView = (): StateView => ({
   setup: server.setup, load: { running: server.setup.problem ? 0 : 2, queued: 0, maxWorkers: server.settings.executor.maxWorkers },
   masterId: 'master', paused: server.settings.paused,
   // The panel does not read health; the service script does.
-  health: {},
+  health: {}, version: '0.3.0',
+})
+// The read-only metrics route has no panel consumer yet; panel tests only need a well-formed empty summary.
+const metricsView = (): ApiResponse<'GET metrics'> => ({
+  ticketsObserved: 0, pstackLoadRate: 0, playbookHitRate: 0, subagentUseRate: 0, verificationLoadRate: 0, reworkRate: 0,
+  raw: { calls: 0, totalCalls: 0, ticketsObserved: 0, ticketsWithPstackLoad: 0, ticketsWithPlaybookRead: 0, ticketsWithSubagent: 0,
+    ticketsWithVerification: 0, ticketsWithRework: 0, bySkill: {}, byKind: { skill: 0, subagent: 0, read: 0 },
+    byRole: { router: 0, worker: 0, subagent: 0 }, recent: [] },
+  definitions: { scope: 'All rates are over ticket Sessions observed in the persisted trace.' },
 })
 const settingsView = (): ApiResponse<'GET settings'> => ({
   policyVersion: 'abcdef1234567890',
@@ -293,6 +301,7 @@ const SourceSave = z.object({ enabled: z.boolean(), config: z.unknown() })
 
 const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET state': { answer: stateView },
+  'GET metrics': { answer: metricsView },
   'GET overview': { answer: overviewView },
   'GET search': { query: ['q'], answer: async ({ query }) => {
     const q = query.q ?? ''

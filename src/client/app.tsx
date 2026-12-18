@@ -98,7 +98,7 @@ function SearchResults({ result, query, onClose }: { result: SearchView; query: 
   </div>
 }
 
-function Header({ masterId }: { masterId: string | undefined }) {
+function Header({ masterId, version }: { masterId: string | undefined; version?: string }) {
   const { t, call, openSession, notify } = usePanel()
   const [glossary, setGlossary] = useState(false)
   const [query, setQuery] = useState('')
@@ -122,7 +122,7 @@ function Header({ masterId }: { masterId: string | undefined }) {
       failure => { if (request === latest.current) notify(errorText(failure)) })
   }
   return <header className="dt-head">
-    <div className="dt-head-title"><h1 className="dt-title">{t('title')}</h1></div>
+    <div className="dt-head-title"><h1 className="dt-title">{t('title')}</h1>{version && <span className="dt-version" data-version={version}>{`v${version}`}</span>}</div>
     <div className="dt-toolbar">
       <form ref={search} className="dt-search" role="search" onSubmit={submit} onKeyDown={event => { if (event.key === 'Escape') show() }}>
         <Input type="search" icon={<Icon name="search" />} value={query} placeholder={t('searchPlaceholder')} aria-label={t('searchLabel')}
@@ -147,7 +147,7 @@ function Pages({ route, openTab, deploymentForm }: { route: Route; openTab: (tab
   const page = (() => {
     switch (route.page) {
       case 'overview': return <OverviewPage />
-      case 'about': return <div className="dt-form"><h2 className="dt-section-title">关于 SuperAgent</h2><p className="dt-hint">基于 DeepSeek Harness 官方 SuperAgent 原型适配的通用智能体。常驻 Router 统一承接交互，隔离 Worker Session 并发处理任务，线程订阅使后续消息持续进入对应任务。</p><p className="dt-hint">消息、判断、任务与订阅记录自动更新。任务详情可打开 DSH 执行会话，查看真实的推理、工具调用和交付过程。</p><p className="dt-hint">默认支持通用任务。翻译、项目拆解、知识库维护等可在“设置 → 更多设置”的团队技能中按需要配置，Worker 根据任务选择使用。</p><p className="dt-hint">上游：DeepSeek Harness Team · dsh-superagent-prototype · MIT License。</p></div>
+      case 'about': return <div className="dt-form"><h2 className="dt-section-title">关于 SuperAgent</h2><p className="dt-hint">{t('aboutVersion', { version: state?.version ?? '—' })}</p><p className="dt-hint">基于 DeepSeek Harness 官方 SuperAgent 原型适配的通用智能体。常驻 Router 统一承接交互，隔离 Worker Session 并发处理任务，线程订阅使后续消息持续进入对应任务。</p><p className="dt-hint">消息、判断、任务与订阅记录自动更新。任务详情可打开 DSH 执行会话，查看真实的推理、工具调用和交付过程。</p><p className="dt-hint">默认支持通用任务。翻译、项目拆解、知识库维护等可在“设置 → 更多设置”的团队技能中按需要配置，Worker 根据任务选择使用。</p><p className="dt-hint">上游：DeepSeek Harness Team · dsh-superagent-prototype · MIT License。</p></div>
 
       case 'source': return <SourceStatus />
       case 'trigger': return route.id !== undefined ? <ThreadPage key={route.id} id={route.id} target={route.query?.trigger} />
@@ -162,7 +162,7 @@ function Pages({ route, openTab, deploymentForm }: { route: Route; openTab: (tab
   })()
   return <div className="dt-page">
     <div className="dt-column">
-      <Header masterId={state?.masterId} />
+      <Header masterId={state?.masterId} version={state?.version} />
       {error && state && <p className="dt-error" role="status">{error.message}</p>}
       <SegmentedTabs className="dt-tabs" label={t('pagesLabel')} value={route.page} onChange={openTab}
         items={TABS.map(value => ({ value, label: t(`tab.${value}`), id: `dt-tab-${value}`, panelId: 'dt-page' }))} />

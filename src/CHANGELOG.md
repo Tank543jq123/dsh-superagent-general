@@ -1,5 +1,33 @@
 # 变更记录
 
+## 2026-12-18 · 0.3.0
+
+本版是 GitHub 对外发布线自 v0.2.7 之后的汇总更新。
+
+### 新增 · DSH 会话来源、Superagent 模式与运行配置
+
+- **DSH 会话来源与 `/superagent <任务>`**：在任意 DSH 会话里输入 `/superagent <任务>` 即可交办；授权仍走 Policy 的来源准入（默认需把发送者加入 `dsh` 来源允许名单）；回复以可见的「Superagent 回复」卡片回到原会话。
+- **Superagent 模式** agent preset：新建 DSH 会话时选择该模式，直接发消息即可交办任务；回复以普通助手正文写入会话，不调用模式会话自身的模型。
+- 运行配置新增 `permissionPreset`（`read-only` / `workspace-write` / `danger-full-access`），可在「设置 → 运行配置 → 执行器 Session 的权限」修改，对之后新建的 Session 生效，已有 Session 保持不变。
+- 面板主标题、DSH 插件管理页配置页与「关于」页显示当前运行版本；`GET /orchestrator/api/state` 新增 `version`。
+
+### 新增 · Worker 确认门、严谨度分档与方法技能
+
+- Worker 开工前确认需求与环境（`CONFIRMATION_GATE`），不明确时先用 `human_action` 提问。
+- **严谨度分档**取代「每个任务强制红队」：`trivial` 直接做、不派工；`standard` 可切块就派工，交付前对真实产物做 1 次真实验证；`rigorous` 开工前加载 pstack 入口并按 playbook 执行，交付前至少 1 个独立红队 subagent；报告首行写明档位、派工与红队情况。
+- Worker 内置三个方法技能：`verification`、`lessons`、`autonomy`，按需加载。
+- **pstack 60 个方法技能**：仅入口 `dsh-superagent-pstack-poteto-mode` 进入 Worker 的模型技能目录，其余技能与 24 条 `principle-*` 由入口按相对路径读取；Worker 的子代理继承 pstack 入口与固定提示词段；新增只读遥测 `GET /orchestrator/api/metrics`。
+
+### 引入与致谢 · pstack（poteto / 土豆姐）
+
+- 60 个方法技能来自 [poteto（土豆姐）/ cursor/plugins · pstack](https://github.com/cursor/plugins/tree/main/pstack)，上游版本 `0.15.51`；版权与许可归原作者，MIT 许可全文见 `upstream/pstack/LICENSE`。
+- `upstream/pstack/` 保存上游非技能文件；`skills/pstack/` 保存按 DSH 能力适配后的技能正文（移除 Cursor 专有指令）；`skills/pstack/UPSTREAM.lock.json` 记录上游提交、版本与逐文件 sha256（与上游一致或已适配）；`scripts/pstack-sync.mjs verify|diff` 提供只读校验与差异对照。用户级 `~/.dsh/skills` 的 pstack 副本退役，插件内只保留这一份字典。
+
+### 修复
+
+- 修复 Superagent 模式在混合上下文批次（如执行 `/permission` 后立刻发消息）下泄漏无工具模型回合的问题。
+- 修复 `read` 工具遥测未读取 DSH 实际 `file_path` 导致的比率统计问题，并补充严谨度分档与遥测文档。
+
 ## 2026-11-09 · 0.2.7
 
 ### 改进 · 垫片生成按平台分叉（Windows 分支未验证）

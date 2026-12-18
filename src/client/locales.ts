@@ -557,6 +557,7 @@ const TEXT = {
   deploymentFeishuNone: ['未设置', 'Not set'],
   deploymentAccountsWhere: ['账号在 dsh-superagent 面板的来源设置里修改。', 'Accounts are changed in the Source settings of the dsh-superagent panel.'],
   deploymentMachine: ['本机设置', 'This machine'],
+  deploymentVersion: ['当前运行的版本', 'Running version'],
   deploymentStateDir: ['状态目录', 'State directory'],
   deploymentStateDirHint: ['数据库、锁、执行器的命令和智能体的 git 配置所在目录，只能在 DSH 配置文件里修改。', 'Holds the database, locks, the Executor\'s commands and the agent\'s git configuration; change it only in the DSH configuration file.'],
   deploymentLimits: ['上限', 'Limits'],
@@ -575,6 +576,7 @@ const TEXT = {
   setupCheck: ['重新检查', 'Check again'],
   setupChecking: ['正在重新检查，dsh-superagent 正在重启', 'Checking again; dsh-superagent is restarting'],
   setupCheckInterrupts: ['重新检查会重启 dsh-superagent：{count} 个进行中的派工会中断，并带恢复说明重新开始。', 'Checking again restarts dsh-superagent: {count} running Assignments stop and start again with a recovery note.'],
+  aboutVersion: ['当前运行的 dsh-superagent 版本：{version}', 'Running dsh-superagent version: {version}'],
   // Reason codes; legacy English sentence reasons map to these in text.ts
   'reason.not_human': ['自动消息', 'Automated message'],
   'reason.not_a_member': ['发送者不在这个来源的名单里', 'Sender is not on this Source\'s list'],

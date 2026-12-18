@@ -14,7 +14,8 @@ import type { Effects } from './effects.ts'
 import type { Variable } from './execution-environment.ts'
 import { RetryHealth } from './retry-health.ts'
 import { initializeRoleModel } from './role-models.ts'
-import { pstackSkills, PSTACK_SKILL_PREFIX } from './pstack-skills.ts'
+import { pstackInvocation, pstackSkills, PSTACK_ENTRY_SKILL, PSTACK_SKILL_PREFIX } from './pstack-skills.ts'
+import { Telemetry, type TelemetrySummary } from './telemetry.ts'
 import { bundledSkills } from './skill-files.ts'
 import { SKILL_PREFIX, type PromptVersion, type Prompts } from './prompts.ts'
 import type { Store } from './store.ts'
@@ -43,9 +44,18 @@ export interface SessionsHost {
 
 /**
  * What Sessions registered for an agent it decorated: the releases of its prompt section, tools and skill scope, the scope
- * its skills are registered in, and the skills of one prompt revision; for a worker's subagent, only its tool limits.
+ * its skills are registered in, and the skills of one prompt revision; for a worker's subagent, its tool limits, pstack
+ * skills and prompt section. `ticketId`/`role` attribute its tool telemetry.
  */
-interface SessionBinding { disposers: (() => void)[]; scope?: Context; skills?: { revision: number; dispose: () => void }; worker?: true; subagent?: true }
+interface SessionBinding {
+  disposers: (() => void)[]
+  scope?: Context
+  skills?: { revision: number; dispose: () => void }
+  worker?: true
+  subagent?: true
+  ticketId?: string
+  role: 'router' | 'worker' | 'subagent'
+}
 
 /** The agent presets Executor Sessions and the main Session are created with, which the bundle's patch defines. */
 export const WORKER_PRESET = 'dsh-superagent-worker', ROUTER_PRESET = 'dsh-superagent-router'
@@ -66,13 +76,30 @@ const CONFIRMATION_GATE = '\n## 开工前确认（强制）\n'
   + '动手（写文件、建目录、改动或派工）之前，先确认两点：① 需求：用自己的话说清要交付什么、范围/格式/位置/验收；② 环境：工作目录与读写权限、已有资料、所需工具/依赖/账号是否足够。\n'
   + '任一项不明确、含义开放（如「建个规范/出个方案」未说对象、深度或放哪）或有缺项时，先用 orchestrator_report human_action 向发起人提出一个具体确认问题（需求复述 + 要拍板或提供的点），得到答复后再开工；不得先写草稿再问。\n'
   + '两项都明确且已核实（或用只读工具可直接核实），或只是单文件小修、简单问答时，直接执行，不要反复确认。\n'
-/** Fixed worker-only gate appended after the composed prompt: delegation is a preflight, and the report states it. */
-const DELEGATION_GATE = '\n## 开工前派工检查（强制）\n'
-  + '开始执行前，先把任务切成互不依赖的块。若这样的块有 2 个或更多，必须先用一条消息派对应数量的 subagent，你自己只做决策、依赖、汇总和最终验证；不得先顺序做完再补派。\n'
-  + '以下情况一律按可切块处理：预计超过十步工具调用；产出两份及以上文件或多个独立结论；任务里存在可独立交给另一个 agent 的环节（资料收集与核对、起草、独立审阅、验证）。写作/规范/方案/报告类任务即使主体自己写，也必须派至少 1 个 subagent 做资料核对或独立审阅，且派工在开工第一批动作里发生；不必先读完全部上下文，查资料/核环境可直接派。\n'
-  + '红队独立审阅是最低要求：每个任务（包括单文件/单点小修、简单交付物）在交付前都必须至少派 1 个 subagent 做红队独立审阅，专门挑错而不是复核认可。红队要自己打开真实产物与证据（文件、命令输出、路径、回读结果），逐条核对需求覆盖、事实与数据、遗漏与风险，报告给出「阻断 / 建议」分级与证据；主体必须处理所有阻断项并复查，无法处理要如实写进报告。不得省掉红队审阅。\n'
-  + '单文件/单点小修可以直接做主体，但同样必须派红队审阅；报告第一行必须写 `派工：N 个（谁做什么，含红队审阅）`，未写或未派红队视为流程违规。\n'
-  + '子 Agent 的 approvalPolicy 固定 never，需要审批的操作不要派给子 Agent，留给自己或报告。'
+/** Fixed worker-only gate appended after the composed prompt: the rigor tier decides delegation, verification and red-team review. */
+const DELEGATION_GATE = '\n## 严谨度分档与派工（强制）\n'
+  + '开工前先判断任务档位（严谨度分档），在最终报告第一行按此格式写明：`档位：<trivial|standard|rigorous> · 派工：N 个（谁做什么；红队：有/无）`。不确定档位时取更高一档。\n'
+  + '- trivial：单文件小改且改动明确、一行命令、简单问答。直接执行，不派工、不派红队 subagent；报告里写一行 `pstack: 跳过（<理由>）`（此时首行为 `档位：trivial · 派工：0 个（无；红队：无）`）。\n'
+  + '- standard：其他普通任务（常规资料收集/写作/整理、需要验证的单文件改动、单文件的直接改动）。先切成互不依赖的块；若有 2 块或更多，必须在开工第一批动作里用一条消息派对应数量的 subagent，你自己只做决策、依赖、汇总和最终验证。交付前必须对真实产物做 1 次真实验证（命令+输出、回读、来源核对或截图）；红队 subagent 不是必须。\n'
+  + '- rigorous：改动涉及 2 个及以上文件、跨函数签名或架构/方案选择、原因未知的 bug 或性能问题、多步骤研究/写作/评审，或用户/路由备注明确要求「严谨模式」。开工前必须先用 skill 工具加载 `dsh-superagent-pstack-poteto-mode`，按它选出的 playbook 执行；交付前必须至少派 1 个 subagent 做独立红队审阅（专门挑错，自己打开真实产物与证据，报告给出「阻断 / 建议」分级与证据）；主体必须修复所有「阻断」项并复查，否则不得汇报就绪。\n'
+  + '改完代码/文件后需要重新验证的改动不适用 trivial。子 Agent 的 approvalPolicy 固定 never，需要审批的操作不要派给子 Agent，留给自己或报告。'
+/** Fixed worker-only gate: route rigorous tasks through the bundled pstack entry; other pstack skills are hidden files. */
+const SKILL_GATE = '\n## 技能路由（强制）\n'
+  + '按上面的严谨度分档执行：rigorous 档开工前先用 skill 工具加载 `dsh-superagent-pstack-poteto-mode`，按它选出的 playbook 执行；trivial 档不加载，并在报告里写 `pstack: 跳过（<理由>）`；standard 档不需要加载。\n'
+  + '技能目录里只有 `dsh-superagent-pstack-poteto-mode` 对模型可见；其余 pstack 技能与 24 条原则对模型隐藏，需要时用 read 工具按 poteto-mode 的 base directory 相对路径 `../<名称>/SKILL.md` 读取，不要用 skill 工具调用。'
+/** The Router's user-invocable, model-hidden skill: the user's slash command turns on rigorous mode for later tickets. */
+const ROUTER_RIGOR_SKILL = `${SKILL_PREFIX}${PSTACK_ENTRY_SKILL}`
+const ROUTER_RIGOR_DESCRIPTION = '开启严谨模式：后续工单按 poteto-mode 严谨档执行（本会话有效，直到用户说退出）'
+const ROUTER_RIGOR_CONTENT = '# 严谨模式（用户已显式启用）\n'
+  + '用户已在本会话通过斜杠命令显式启用严谨模式，对之后的工单持续生效，直到用户明确表示退出严谨模式。\n'
+  + '- 受理/路由后续工单时，在给 Worker 的文字里加入一条简短路由备注，包含：`严谨模式：按 poteto-mode 严谨档执行`。\n'
+  + '- 你不要自己运行 pstack playbook，也不要自行编造实现计划；按 Router 既定职责受理与路由。\n'
+  + '- 用户说退出严谨模式后，不再附加这条路由备注。'
+/** Fixed section for a Worker's subagents: the pstack entry is available and hidden skills are read by base-relative path. */
+const SUBAGENT_GATE = '\n## 子代理执行约定（强制）\n'
+  + '你是一个 Worker 派出的子代理，只负责被派的最小子任务；遵守工单的严谨度分档与路由备注（trivial / standard / rigorous）。\n'
+  + '非平凡子任务先加载 `dsh-superagent-pstack-poteto-mode`，按它选出的 playbook 执行；pstack 技能目录里只有它对模型可见，其余 pstack 技能与 24 条原则对模型隐藏，需要时用 read 工具按该技能的 base directory 相对路径 `../<名称>/SKILL.md` 读取，不要用 skill 工具调用。\n'
+  + '子 Agent 的 approvalPolicy 固定 never；需要审批的操作不要尝试，直接在结果里说明。'
 /** The main Session's tools: skills, readable files, shell jobs, and the shell the profile registers (bash on POSIX, pwsh on Windows). */
 const ROUTER_TOOLS = ['skill', 'bash', 'pwsh', 'read', 'read_image', 'job_output', 'job_list', 'job_kill']
 const WORK_TOOLS = ['read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash', 'pwsh', 'job_output', 'job_list', 'job_kill', 'web_search',
@@ -122,10 +149,12 @@ export class Sessions {
   /** Decorated agents mapped to their registered disposers and skill scope until the agent is disposed or `Sessions.dispose()` runs. */
   private readonly bindings = new Map<Agent, SessionBinding>()
   private readonly retryHealth = new RetryHealth()
+  private readonly telemetry: Telemetry
   private readonly ctx: Context
   /** Registers ordered `relay` and `notice` effect handlers that deliver to the main Session. */
   constructor(private readonly host: SessionsHost) {
     this.ctx = host.context
+    this.telemetry = new Telemetry({ store: host.store })
     this.agentDelivery = new AgentDelivery(host.context)
     // Deliver relays and notices to the main Session in the order they were queued.
     host.effects.handle('relay', ({ text }, requestId) => this.prompt(host.masterId, requestId, text, 'steer'), { ordered: true })
@@ -141,7 +170,10 @@ export class Sessions {
     ctx.on('session/event', (session, event) => {
       const agent = ctx.agents.get(session.id)
       const binding = agent && agent.session === session ? this.bindings.get(agent) : undefined
-      if (!agent || !binding || binding.subagent) return
+      if (!agent || !binding) return
+      this.telemetry.observe(agent.id, { role: binding.role, ...(binding.ticketId === undefined ? {} : { ticketId: binding.ticketId }) }, event)
+      // A subagent does not wait on the model budget on its own; its worker reports that through its own retry state.
+      if (binding.subagent) return
       this.retryHealth.observe(agent.id, event)
       this.updateModelHealth()
     })
@@ -262,8 +294,9 @@ export class Sessions {
     const host = this.host
     const master = agent.id === host.masterId
     const ticket = master ? undefined : this.ticketOf(agent)
-    if (!master && !ticket) { this.limitSubagent(agent); return }
-    const binding: SessionBinding = master ? { disposers: [] } : { disposers: [], worker: true }
+    if (!master && !ticket) { await this.limitSubagent(agent); return }
+    const binding: SessionBinding = master ? { disposers: [], role: 'router' }
+      : { disposers: [], worker: true, ticketId: ticket!.id, role: 'worker' }
     this.bindings.set(agent, binding)
     this.retryHealth.restore(agent.id, agent.session.snapshotEvents())
     if (agent.status === 'idle') this.retryHealth.clear(agent.id)
@@ -273,7 +306,7 @@ export class Sessions {
       const version = this.promptFor(agent, context.signal !== undefined)
       const current = ticket && host.store.tickets.get(ticket.id)
       const composed = host.prompts.compose(version.config, master ? 'orchestrator' : 'worker', current ? host.environment(current) : undefined)
-      return `[dsh-superagent prompt revision ${version.revision}]\n${composed}\n${current ? mandateInstructions(current.mandate) : ''}` + (master ? '' : CONFIRMATION_GATE + DELEGATION_GATE)
+      return `[dsh-superagent prompt revision ${version.revision}]\n${composed}\n${current ? mandateInstructions(current.mandate) : ''}` + (master ? '' : CONFIRMATION_GATE + DELEGATION_GATE + SKILL_GATE)
     }, ...(master ? { complete: true } : {}) }))
     // A recreated skill scope (e.g. after the skills service restarts) starts empty, so reset `binding.skills` before rebinding.
     const skillScope = agent.ctx.inject(['skills'], scope => {
@@ -344,7 +377,7 @@ export class Sessions {
    * permissions, gets the same work tools as the worker, and none once the worker's ticket ended. Any other agent is left as
    * it is.
    */
-  private limitSubagent(agent: Agent): void {
+  private async limitSubagent(agent: Agent): Promise<void> {
     let parent = agent.session.header.parentSession
     // Up the subagents' parents to the worker, which are loaded while their subagents run.
     for (let depth = 0; parent !== undefined && ticketOfSession(parent) === undefined && depth < 8; depth++) {
@@ -352,7 +385,20 @@ export class Sessions {
     }
     const ticketId = parent === undefined ? undefined : ticketOfSession(parent)
     if (ticketId === undefined || !this.host.store.tickets.get(ticketId)) return
-    this.bindings.set(agent, { disposers: this.workOnly(agent, ticketId), subagent: true })
+    const binding: SessionBinding = { disposers: [], subagent: true, role: 'subagent', ticketId }
+    this.bindings.set(agent, binding)
+    binding.disposers.push(...this.workOnly(agent, ticketId))
+    binding.disposers.push(agent.ctx.systemPrompt.section({ name: 'dsh-superagent-subagent-gate', order: 9998, interpolate: false, text: SUBAGENT_GATE }))
+    // A subagent gets the same pstack skills as its worker, in its own skill scope, so disposal releases them with the agent.
+    const skillScope = agent.ctx.inject(['skills'], scope => {
+      binding.scope = scope
+      binding.skills = undefined
+      this.bindSkills(binding, this.host.prompts.current())
+    })
+    binding.disposers.push(() => { skillScope.dispose().catch((error: unknown) => { this.ctx.logger.warn('dsh-superagent could not release a skill scope: %s', String(error)) }) })
+    await skillScope
+    // Bail out if the agent was disposed while awaiting the skill scope.
+    if (this.bindings.get(agent) !== binding) return
   }
   /** Register the skills of a prompt version in the agent's skill scope, in place of an earlier version's. */
   private bindSkills(binding: SessionBinding, version: PromptVersion): void {
@@ -367,13 +413,20 @@ export class Sessions {
       disposers.push(scope.skills.register({ name: `${SKILL_PREFIX}${name}`, description, content, source: 'runtime',
         ...(bundled ? { resourceBase: { kind: 'directory' as const, path: dirname(bundled.path) } } : {}) }))
     }
-    // Workers also get the bundled pstack method skills. Its `playbooks/`, `references/` and `worker.md` are read from
-    // each skill's own folder, so the resource base is that folder. The Router neither needs nor gets them.
-    if (binding.worker) {
+    // Workers and their subagents get the bundled pstack method skills. Its `playbooks/`, `references/` and `worker.md`
+    // are read from each skill's own folder, so the resource base is that folder. Only poteto-mode is model-invocable;
+    // every other pstack skill is read as a hidden file by base-relative path.
+    if (binding.worker || binding.subagent) {
       for (const skill of Object.values(pstackSkills())) {
         disposers.push(scope.skills.register({ name: `${PSTACK_SKILL_PREFIX}${skill.name}`, description: skill.description, content: skill.content,
-          source: 'runtime', resourceBase: { kind: 'directory' as const, path: dirname(skill.path) } }))
+          source: 'runtime', resourceBase: { kind: 'directory' as const, path: dirname(skill.path) },
+          invocation: pstackInvocation(skill.name) }))
       }
+    }
+    // The Router alone gets the user's slash-command entry that turns on rigorous mode. It is hidden from the model.
+    if (binding.role === 'router') {
+      disposers.push(scope.skills.register({ name: ROUTER_RIGOR_SKILL, description: ROUTER_RIGOR_DESCRIPTION, content: ROUTER_RIGOR_CONTENT,
+        source: 'runtime', invocation: { modelInvocable: false, userInvocable: true } }))
     }
     binding.skills = { revision: version.revision, dispose: () => { disposers.forEach(dispose => dispose()) } }
   }
@@ -394,11 +447,17 @@ export class Sessions {
     const binding = this.bindings.get(agent)
     if (!binding) return
     this.bindings.delete(agent)
+    this.telemetry.clearSession(agent.id)
     binding.skills?.dispose()
     for (const dispose of binding.disposers.splice(0).reverse()) {
       try { dispose() } catch (error) { this.ctx.logger.warn('dsh-superagent could not release what it registered for a Session: %s', String(error)) }
     }
   }
+  /** Read-only metrics over the persisted tool-call trace and observed tickets, with their definitions. */
+  metrics(): TelemetrySummary { return this.telemetry.summary() }
   /** Releases prompt sections, skills, and tools registered by `Sessions` across all decorated agents. */
-  dispose(): void { for (const agent of [...this.bindings.keys()]) this.release(agent) }
+  dispose(): void {
+    for (const agent of [...this.bindings.keys()]) this.release(agent)
+    this.telemetry.clear()
+  }
 }

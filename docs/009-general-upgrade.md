@@ -31,7 +31,7 @@ Run with a clean Git environment because the DSH host exports `GIT_CONFIG_GLOBAL
 env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM pnpm check
 ```
 
-The check passes: 62 test files, 1197 tests, typecheck and build. The build emits `lib/index.js`, `lib/github-watch.js`, `lib/feishu-watch.js` (a re-export barrel into the shared Feishu chunk) and `lib/weixin-watch.js`.
+At the time of that port this check passed: 62 test files, 1197 tests, typecheck and build. For the current v0.3.0 baseline see the README: `pnpm typecheck` and `pnpm build` pass; `pnpm test` currently reports 1256 passed / 5 known baseline failures (see "Known limits"). The build emits `lib/index.js`, `lib/github-watch.js`, `lib/feishu-watch.js` (a re-export barrel into the shared Feishu chunk) and `lib/weixin-watch.js`.
 
 ## Later updates
 

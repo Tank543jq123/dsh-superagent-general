@@ -34,7 +34,7 @@ export function usePageForm(form: ConfigForm<Record<string, unknown>> | undefine
 }
 
 /** Deployment configuration form; falls back to read-only display when DSH config forms are unavailable or read-only. */
-export function DeploymentPage({ setup, form, accounts: showAccounts }: { setup: SetupView; form: DeploymentForm; accounts?: boolean }) {
+export function DeploymentPage({ setup, form, accounts: showAccounts, version }: { setup: SetupView; form: DeploymentForm; accounts?: boolean; version?: string }) {
   const { t, notify } = usePanel()
   const snapshot = form?.state
   const editable = snapshot?.status === 'ready' && snapshot.writable
@@ -74,6 +74,10 @@ export function DeploymentPage({ setup, form, accounts: showAccounts }: { setup:
       <Section title={t('deploymentMachine')}>
         {readOnlyHint && <Hint>{readOnlyHint}</Hint>}
         <div className="dt-field">
+          <span className="dt-field-head">{t('deploymentVersion')}</span>
+          <span className="dt-mono" data-version={version ?? ''}>{version || '—'}</span>
+        </div>
+        <div className="dt-field">
           <span className="dt-field-head">{t('deploymentStateDir')}<InfoTip text={t('deploymentStateDirHint')} /></span>
           <span className="dt-mono">{setup.machine.stateDir}</span>
         </div>
@@ -99,7 +103,7 @@ function PluginPage({ form }: { form: DeploymentForm }) {
   const { t } = usePanel()
   const { state, error } = usePanelData()
   return <div className="dt-embedded">
-    {state ? <DeploymentPage setup={state.setup} form={form} accounts />
+    {state ? <DeploymentPage setup={state.setup} form={form} accounts version={state.version} />
       : error ? <p className="dt-error" role="alert">{error.message}</p> : <p className="dt-hint">{t('loading')}</p>}
   </div>
 }

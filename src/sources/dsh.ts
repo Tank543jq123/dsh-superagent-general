@@ -315,16 +315,16 @@ export function apply(ctx: Context): void {
         notices.push(`交给 Superagent 失败：${error instanceof Error ? error.message : String(error)}`)
       }
     }
-    const onlyOperator = messages.every(message => message.source.kind === 'user')
-    // A stored task with nothing to say needs no turn: keep the operator's message in the transcript and reject the step,
-    // so this Session's own model never runs on the task.
-    if (operatorMessage && notices.length === 0 && onlyOperator) {
+    // The mode preset runs no tools and its model must not answer tasks. Only our own reply notice
+    // (source `dsh-superagent`) or a message we have something to report enters the step; everything
+    // else — including batches that carry unrelated context messages such as an approval change — is
+    // kept in the transcript and rejected, so the mode's own model never gets a turn.
+    const hasReply = messages.some(message => message.source.kind === 'dsh-superagent')
+    if (!hasReply && !(operatorMessage && notices.length > 0)) {
       for (const message of messages) agent.session.append('user/message', message, { surfaceOp: 'append' })
       return { kind: 'reject' as const }
     }
-    // A reply notice (source `dsh-superagent`) or an operator message with something to report enters the step:
-    // the loop appends the claimed messages, and the `llm/stream` listener prints the last notice as the
-    // assistant reply without calling a real model (see below).
+    // The `llm/stream` listener prints the last notice as the assistant reply without calling a real model.
     const decision = await next()
     if (decision.kind !== 'enter' || notices.length === 0) return decision
     return { ...decision, messages: [...decision.messages, replyMessage(`dsh-superagent:notice:${String(agent.id)}:${String(messages[0]?.id ?? '')}`, notices.join('\n\n'))] }
