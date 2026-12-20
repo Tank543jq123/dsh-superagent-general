@@ -6,12 +6,17 @@
  * Design intent: the DSH Web GUI is the operator's own surface, so the entry that
  * needs no account anywhere is the Session they are already talking in. Superagent
  * mode is an agent preset the DSH mode picker offers. Its pre-step listener claims
- * the operator's message, submits the Trigger and rejects that step so the
- * Session's own model never runs on the task; a stored task's message stays in the
- * transcript. A Superagent reply wakes the mode Session with a hidden notice, the
- * `llm/stream` listener prints the notice as an ordinary assistant reply without
- * calling a real model, and the Session's own model selection stays untouched.
- * The /superagent command remains for any other Session.
+ * the operator's message and submits the Trigger, then lets DSH enter an ordinary
+ * step. DSH itself commits the mode Session's first system head and every user
+ * message in the lifecycle order its log format requires (DSH 0.3.0 rejects a
+ * log whose first surface message is a user message written outside a step), so
+ * the plugin never writes surface events by hand. The Session's own model still
+ * never runs on the task: the `llm/stream` listener answers the mode Session's
+ * conversation requests locally, printing the last Superagent notice (or an
+ * empty reply) without calling a real model. Auxiliary requests (session title,
+ * summaries) keep their declared `purpose` and pass through. The Session's own
+ * model selection stays untouched. The /superagent command remains for any other
+ * Session.
  *
  * Authorization still goes through the Policy: the operator's identity is the
  * configured `senderId`, which must appear in this Source's allowed list.
@@ -292,10 +297,8 @@ export function apply(ctx: Context): void {
     const source = sourceContext(ctx.orchestrator, dshKind)
     const config = source.config<DshConfig>(SOURCE)
     const notices: string[] = []
-    let operatorMessage = false
     for (const message of messages) {
       if (message.source.kind !== 'user') continue
-      operatorMessage = true
       const text = messageText(message)
       if (!text) {
         notices.push('还没写下任务内容。请发送要交给 Superagent 处理的任务描述。')
@@ -315,16 +318,10 @@ export function apply(ctx: Context): void {
         notices.push(`交给 Superagent 失败：${error instanceof Error ? error.message : String(error)}`)
       }
     }
-    // The mode preset runs no tools and its model must not answer tasks. Only our own reply notice
-    // (source `dsh-superagent`) or a message we have something to report enters the step; everything
-    // else — including batches that carry unrelated context messages such as an approval change — is
-    // kept in the transcript and rejected, so the mode's own model never gets a turn.
-    const hasReply = messages.some(message => message.source.kind === 'dsh-superagent')
-    if (!hasReply && !(operatorMessage && notices.length > 0)) {
-      for (const message of messages) agent.session.append('user/message', message, { surfaceOp: 'append' })
-      return { kind: 'reject' as const }
-    }
-    // The `llm/stream` listener prints the last notice as the assistant reply without calling a real model.
+    // Enter a normal step so DSH commits the claimed messages in its own lifecycle order:
+    // the system head, the operator message inside step/start…step/end, then any reply notice.
+    // The plugin never appends surface events itself; doing so before DSH wrote the protected
+    // system head makes a v4 log that cannot be reloaded.
     const decision = await next()
     if (decision.kind !== 'enter' || notices.length === 0) return decision
     return { ...decision, messages: [...decision.messages, replyMessage(`dsh-superagent:notice:${String(agent.id)}:${String(messages[0]?.id ?? '')}`, notices.join('\n\n'))] }
@@ -345,8 +342,10 @@ export function apply(ctx: Context): void {
     if (!options.sessionId) return next()
     const agent = agents?.get(String(options.sessionId))
     if (!agent || !inSuperagentMode(ctx, agent)) return next()
+    // Auxiliary calls (session title, compaction summaries, …) carry a declared purpose and must reach the real model.
+    if (options.purpose !== undefined) return next()
+    // The mode Session's own chat turn never reaches a real model: print the last Superagent notice, or an empty reply.
     const text = dshReplyText(options.messages)
-    if (text === undefined) return next()
-    return dshModeStream(text)
+    return dshModeStream(text ?? '')
   }, { global: true, prepend: true }), 'dsh: mode reply stream')
 }

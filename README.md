@@ -1,8 +1,8 @@
-# dsh-superagent-general · v0.3.0 发布说明
+# dsh-superagent-general · v0.3.1 发布说明
 
 **简体中文** | [English](README.en.md)
 
-**版本**：v0.3.0 · **日期**：2026-12-18
+**版本**：v0.3.1 · **日期**：2026-12-20
 
 > 面向团队的通用 DSH SuperAgent 插件：从 GitHub、微信、飞书、DSH 会话、本地目录或 HTTP 接收受权请求，按 Policy 判断是否接单，在独立的 DSH Worker Session 中执行，并把结果送回原对话。
 
@@ -10,7 +10,15 @@
 
 ---
 
-## 本次更新了什么（自 v0.2.7 起）
+## v0.3.1 更新要点
+
+- **兼容 DSH 0.3.0-rc.4**：模型目录优先走 `modelController.catalog()`，保留 DSH 0.2 的 `sessionController.modelCatalog()` 与 `agentDefaultModel` + LLM 注册表兜底；修复面板无法加载模型建议与执行器模型选择不可用。
+- **Worker 转录兼容**：优先通过 `sessionController.events()` 读取并过滤事件记录，保留 DSH 0.2 的 `inspect()` 回退。
+- **子代理生命周期兼容**：使用 `waitForTreeWork / listDescendants / drainDescendants`，保留旧版 `waitForChildren / listChildren / drainChildren` 回退；修复后台停止时的 `AggregateError`。
+- **Superagent 模式步骤兼容**：操作者消息进入普通 DSH 步骤，由 DSH 按自身生命周期提交系统头与消息；带 `purpose` 的辅助请求继续走真实模型，模式会话的普通聊天本地作答、不调用模型。
+- `engines.dsh` 扩展为 `^0.2.1-alpha.2 || ^0.2.2-alpha.3 || ^0.3.0-rc.4`；安装、配置与升级步骤不变。
+
+## v0.3.0 更新了什么（自 v0.2.7 起）
 
 ### 1. 在 DSH 会话里直接发起任务
 
@@ -75,7 +83,7 @@ Worker 会话内置并注册：
 
 - Node.js `^22.19.0 || >=24.0.0`
 - pnpm `11.7`
-- DSH 兼容范围（`package.json` 的 `engines.dsh`）：`^0.2.1-alpha.2 || ^0.2.2-alpha.3`
+- DSH 兼容范围（`package.json` 的 `engines.dsh`）：`^0.2.1-alpha.2 || ^0.2.2-alpha.3 || ^0.3.0-rc.4`
 - GitHub 来源需要 `gh`；微信与飞书为可选
 
 平台支持：Linux / macOS 为主要支持平台；Windows 为部分验证，详见「已知限制」。
@@ -93,7 +101,7 @@ pnpm pack --pack-destination dist  # 生成可安装的 .tgz
 
 完整测试套件当前有 5 项既知失败（见「已知限制」）；发布验证以 `pnpm typecheck`、`pnpm build`、文档/面板测试与 pstack 校验为准。
 
-在 DSH 插件页安装生成的 `dist/dsh-superagent-0.3.0.tgz`，启用 bundle `dsh-superagent`，然后重启对应的 DSH profile。
+在 DSH 插件页安装生成的 `dist/dsh-superagent-0.3.1.tgz`，启用 bundle `dsh-superagent`，然后重启对应的 DSH profile。
 
 ### 配置
 
@@ -129,7 +137,7 @@ node scripts/weixin-login.mjs --state-dir /absolute/path/to/superagent-data
 
 ### 从 v0.2.7 升级
 
-1. 用 `v0.3.0` 的安装包替换旧插件，重启对应的 DSH profile；`stateDir` 中的状态与历史工单保留。
+1. 用 `v0.3.1` 的安装包替换旧插件，重启对应的 DSH profile；`stateDir` 中的状态与历史工单保留。
 2. 检查 **设置 → 运行配置 → 执行器 Session 的权限**（`permissionPreset`）；默认 `workspace-write`，修改后只影响之后新建的 Session。
 3. 首次使用 DSH 会话入口：在 **评估 → 来源准入** 的 DSH 会话部分加入 `dsh-user`。
 4. 若此前装有用户级 `~/.dsh/skills` 的 pstack 副本，无需保留；插件已自带唯一一份。
@@ -139,7 +147,7 @@ node scripts/weixin-login.mjs --state-dir /absolute/path/to/superagent-data
 
 1. 源码目录运行 `pnpm typecheck` 与 `pnpm build`，两者应无错误完成；`pnpm test` 当前有 5 项既知失败（见「已知限制」），本次发布未修复这些既有失败。
 2. 在源码目录运行 `node scripts/pstack-sync.mjs verify`，核对 pstack 锁文件与当前文件；预期输出以 `pstack lock verify: OK` 结束，`locked: 643`、`missing: 0`、`hash-mismatch: 0`、`unlocked/extra: 0`。
-3. 安装 tgz 并重启 profile 后，打开 SuperAgent 面板，标题旁应显示当前运行版本 `v0.3.0`；「关于」页也应显示版本行。
+3. 安装 tgz 并重启 profile 后，打开 SuperAgent 面板，标题旁应显示当前运行版本 `v0.3.1`；「关于」页也应显示版本行。
 4. 在面板确认各来源 health 正常；配置好来源准入后发一条测试任务，确认回复回到原对话。
 
 ---
@@ -148,19 +156,21 @@ node scripts/weixin-login.mjs --state-dir /absolute/path/to/superagent-data
 
 - 包名保持 `dsh-superagent`（沿用原插件身份，兼容既有 profile 与包安装路径）。
 - Node.js `^22.19.0 || >=24.0.0`，pnpm `11.7`。
-- DSH：`^0.2.1-alpha.2 || ^0.2.2-alpha.3`（以发布时的 `package.json` 为准）。
+- DSH：`^0.2.1-alpha.2 || ^0.2.2-alpha.3 || ^0.3.0-rc.4`（以发布时的 `package.json` 为准）。
 - 许可：MIT。
 
 ## 已知限制
 
 - **飞书**：完成代码级验证，但真实收发需要 `APP_ID`/`APP_SECRET`、应用权限与自己的飞书应用；插件默认关闭，按需启用后联调。
 - **Windows**：为部分验证。插件在真实 Windows 上已跑通 DSH 会话来源、Superagent 模式与正文回复，但 `pnpm test` 仍有一批因 POSIX 假设（`sleep`、`sh` 垫片、权限位）导致的既有失败，暂不承诺全部功能可用。
-- **测试基线**：Linux 上 `pnpm test` 当前为 1256 passed / 5 failed（3 个测试文件）；失败是当前基线的既有问题（Worker 提示词长度上限、旧词 “reopen” 检查、`GIT_CONFIG_GLOBAL` 环境恢复 2 项、同 stateDir 二次进程锁 1 项），不是本次文档与版本号改动引入；`pnpm typecheck` 与 `pnpm build` 通过。
+- **测试基线**：Linux 上 `pnpm test` 当前为 1264 passed / 5 failed（68 个测试文件）；失败是当前基线的既有问题（Worker 提示词长度上限、旧词 “reopen” 检查、`GIT_CONFIG_GLOBAL` 环境恢复 2 项、同 stateDir 二次进程锁 1 项），不是本次文档与版本号改动引入；`pnpm typecheck` 与 `pnpm build` 通过。
 - **提示词是混合形态**：通用默认角色与默认段已生效，但 profile 中保存的团队三段仍是自定义文本，可能覆盖默认交付/评审约束。
 - **面板界面**：以 API/health 级验证为主，未宣称做过截图级视觉检查；请在自己的 DSH 中打开确认。
 - **旧配置**：不会自动迁移；`legacy-import` 未接入 Runtime，需要手工迁移旧 `settings.json`。
 - **严谨模式**：`/dsh-superagent-poteto-mode` 只对当前会话生效，不是持久自定义模式。
 - **遥测指标**：是轨迹级代理指标，不用于评价任务质量或验证真实性。
+- **DSH 0.3 验证口径**：DSH 0.3.0-rc.4 兼容按 0.3 的公开类型/接口契约与 mock 测试核对（模型目录、转录 `events`、子代理三件套与模式步骤）；本次发布检查运行在 DSH 0.2.1 环境，未在 DSH 0.3 宿主上做完整实机冒烟。生产使用前建议先在隔离的 0.3 profile 里验证模型列表、转录、子代理停止与模式会话。
+- **DSH 0.3 子代理释放**：`drainDescendants([root])` 会关闭该根会话；同一 Ticket 若在遗留子代理之后进入返工轮次，复用该 Worker 时不能再派新子代理，直到新的宿主会话（不派子代理的 Ticket 不受影响）。
 - 本仓库是基于研究原型做产品化适配的社区项目，不是 DeepSeek 官方产品；使用前请按自己的权限、团队和合规要求验证。
 
 ## 许可与致谢

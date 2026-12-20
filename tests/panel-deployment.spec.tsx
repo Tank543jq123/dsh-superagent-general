@@ -20,9 +20,9 @@ it('saves this machine\'s settings in the Deployment settings through DSH\'s con
   expect(text()).not.toContain('@agent-bot')
   for (const moved of ['仓库克隆', '工单 worktree 目录', '禁用的命令']) expect(text()).not.toContain(moved)
   expect(text()).toContain(zh.deploymentIntro)
-  expect(document.querySelector('.dt-version')?.textContent).toBe('v0.3.0')
+  expect(document.querySelector('.dt-version')?.textContent).toBe('v0.3.1')
   expect(text()).toContain(zh.deploymentVersion)
-  expect(document.querySelector('.dt-mono[data-version]')?.textContent).toBe('0.3.0')
+  expect(document.querySelector('.dt-mono[data-version]')?.textContent).toBe('0.3.1')
   // A limit applies at once, so a draft of one says only that it is unsaved, even while Assignments run.
   await type(field<HTMLInputElement>(zh.deploymentContextTimeout), '20000')
   expect(document.querySelector('.dt-savebar')?.textContent).toBe(`${zh.draftKept}${zh.discard}${zh.save}`)
@@ -101,7 +101,7 @@ it('renders the Deployment page with the derived accounts in the Plugin Manager,
   expect(container.textContent).toBe('')
   server.form = fakeForm().form
   await render('page')
-  for (const fact of ['acme/widgets', '@agent-bot', 'Widgets Bot', '账号在 dsh-superagent 面板的来源设置里修改。', '0.3.0']) expect(text()).toContain(fact)
+  for (const fact of ['acme/widgets', '@agent-bot', 'Widgets Bot', '账号在 dsh-superagent 面板的来源设置里修改。', '0.3.1']) expect(text()).toContain(fact)
   server.setup = { ...server.setup, problem: problemOf('repositoryUnset'), accounts: null }
   await render('page')
   expect(text()).toContain('部署检查未通过：GitHub 来源没有设置监听的仓库。')

@@ -1,5 +1,21 @@
 # 变更记录
 
+## 2026-12-20 · 0.3.1
+
+### 修复 · 兼容 DSH 0.3.0-rc.4
+
+- 模型目录优先走 `modelController.catalog()`（DSH 0.3），保留 `sessionController.modelCatalog()`（0.2）与 `agentDefaultModel` + LLM 注册表兜底；修复面板「无法加载模型建议」与执行器模型选择不可用。
+- Worker 会话转录优先走 `sessionController.events()` 并过滤事件记录，DSH 0.2 的 `inspect()` 保留为回退。
+- 子代理停止与等待改用 `waitForTreeWork()`、`listDescendants()`、`drainDescendants([agent])`（10 秒上限）；旧版 `listChildren / drainChildren / waitForChildren` 仅在宿主同时具备三件套时作为回退。修复执行器事件处理的 `AggregateError: Stopping the background work of … failed`。
+- DSH 会话来源在 0.3 下让操作者消息进入普通步骤，由 DSH 按自身生命周期顺序提交系统头与消息，不再手写 surface 事件；带 `purpose` 的辅助请求（会话标题、摘要等）继续走真实模型，模式会话的聊天请求本地作答、不调用模型。
+- `package.json` 的 `dsh` engines 增加 `^0.3.0-rc.4`，保留原有 0.2 范围；`docs/USER-GUIDE.md` 与中英文 README 同步兼容范围与 0.3.1 安装包名。
+- 新增 `tests/model-catalog.spec.ts`（7 条）与 DSH 0.3 后台用例，`tests/dsh-source.spec.ts` 覆盖新的步骤语义。
+
+### 已知限制
+
+- DSH 0.3.0-rc.4 兼容按 0.3 的公开类型/接口契约与 mock 测试核对；本次发布检查运行在 DSH 0.2.1 环境，未在 0.3 宿主上做完整实机冒烟。
+- DSH 0.3 的 `drainDescendants([root])` 会关闭该根会话：同一 Ticket 若在遗留子代理之后进入返工轮次，复用该 Worker 时不能再派新子代理，直到新的宿主会话；不派子代理的 Ticket 不受影响。
+
 ## 2026-12-18 · 0.3.0
 
 本版是 GitHub 对外发布线自 v0.2.7 之后的汇总更新。

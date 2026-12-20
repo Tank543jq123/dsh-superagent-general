@@ -13,12 +13,22 @@ interface Jobs {
   kill(id: string, caller: string, reason?: string): unknown
   readonly events: { subscribe(filter: { owner: string }, listener: (event: { type: string }) => void): () => void }
 }
-/** What the Executor uses of DSH's subagents: joining a worker's subagents that work, its subagents, and releasing them. */
+/**
+ * What the Executor uses of DSH's subagents: joining a worker's subagents that work, listing them and releasing them.
+ * DSH 0.2 named these waitForChildren/listChildren/drainChildren; DSH 0.3 replaced them with
+ * waitForTreeWork/listDescendants/drainDescendants. Both are kept so one bundle runs on either host.
+ */
 interface Subagents {
-  waitForChildren(parent: Agent): Promise<boolean>
-  listChildren(parentSessionId: string): Promise<readonly { id: string }[]>
-  drainChildren(parent: Agent, childIds: readonly string[]): Promise<void>
+  waitForChildren?(parent: Agent): Promise<boolean>
+  listChildren?(parentSessionId: string): Promise<readonly { id: string }[]>
+  drainChildren?(parent: Agent, childIds: readonly string[]): Promise<void>
+  waitForTreeWork?(root: Agent): Promise<boolean>
+  listDescendants?(rootSessionId: string, signal?: AbortSignal): Promise<readonly { id: string }[]>
+  drainDescendants?(roots: readonly Agent[]): Promise<void>
 }
+/** Whether the service is DSH 0.2's complete legacy surface (mock hosts may carry both). */
+const legacySubagents = (subagents: Subagents): subagents is Subagents & Required<Pick<Subagents, 'waitForChildren' | 'listChildren' | 'drainChildren'>> =>
+  typeof subagents.waitForChildren === 'function' && typeof subagents.listChildren === 'function' && typeof subagents.drainChildren === 'function'
 /** How long a stop waits for a killed job to end, collecting its end so the worker is not woken to hear of it. */
 const KILL_WAIT_MS = 10_000
 /** How long a release of subagents may take; it can hold up a shutdown, so DSH's own callers bound it too. */
@@ -49,7 +59,10 @@ const joins = new WeakMap<Agent, Promise<boolean>>()
 function childrenEnd(subagents: Subagents, agent: Agent): Promise<boolean> {
   let join = joins.get(agent)
   if (!join) {
-    join = subagents.waitForChildren(agent).finally(() => { joins.delete(agent) })
+    const wait = legacySubagents(subagents)
+      ? subagents.waitForChildren(agent)
+      : typeof subagents.waitForTreeWork === 'function' ? subagents.waitForTreeWork(agent) : Promise.resolve(false)
+    join = wait.finally(() => { joins.delete(agent) })
     joins.set(agent, join)
   }
   return join
@@ -136,15 +149,26 @@ export async function collectJob(ctx: Context, sessionId: string, job: { id: str
 /**
  * Release the worker's live subagents, for a bounded time. DSH delivers each one's end to the worker before the release
  * returns, which wakes it, so the worker's turn is cancelled after, keeping its inbox when `keepInbox`, and the stop ends
- * with that turn. Its Session still admits subagents.
+ * with that turn. On DSH 0.3 its Session is closed to new subagents (drainDescendants is the host's teardown call);
+ * on DSH 0.2 it still admits subagents.
  */
 export async function stopSubagents(ctx: Context, agent: Agent, keepInbox = false): Promise<void> {
   const subagents = subagentsOf(ctx)
   if (!subagents) return
   // The catalog lists every subagent the Session had; one that ended has no agent.
-  const live = (await subagents.listChildren(agent.id)).map(child => child.id).filter(id => ctx.agents.get(id as SessionId))
+  const legacy = legacySubagents(subagents)
+  const listed = legacy
+    ? await subagents.listChildren(agent.id)
+    : typeof subagents.listDescendants === 'function' ? await subagents.listDescendants(agent.id) : undefined
+  if (listed === undefined) return
+  const live = listed.map(child => child.id).filter(id => ctx.agents.get(id as SessionId))
   if (!live.length) return
-  try { await until(subagents.drainChildren(agent, live), undefined, DRAIN_LIMIT_MS) }
+  try {
+    const release = legacy
+      ? subagents.drainChildren(agent, live)
+      : typeof subagents.drainDescendants === 'function' ? subagents.drainDescendants([agent]) : Promise.resolve()
+    await until(release, undefined, DRAIN_LIMIT_MS)
+  }
   finally {
     if (agent.status !== 'idle') cancelled.add(agent)
     agent.cancel({ kind: 'user' }, { keepInbox })

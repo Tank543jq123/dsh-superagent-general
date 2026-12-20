@@ -2,9 +2,9 @@
 
 ## 安装与打开
 
-运行 `pnpm install`、`pnpm typecheck` 与 `pnpm build` 后，通过 `pnpm pack --pack-destination dist` 生成安装包，在 DSH 插件页安装并启用 `dsh-superagent`。完整测试 `pnpm test` 当前有 5 项既有失败（见 [README](../README.md) 的「已知限制」）。插件沿用官方原型的 DSH 0.2.1-alpha.2 接口基线，兼容范围见 package.json。
+运行 `pnpm install`、`pnpm typecheck` 与 `pnpm build` 后，通过 `pnpm pack --pack-destination dist` 生成安装包，在 DSH 插件页安装并启用 `dsh-superagent`。完整测试 `pnpm test` 当前有 5 项既有失败（见 [README](../README.md) 的「已知限制」）。插件兼容 DSH `^0.2.1-alpha.2`、`^0.2.2-alpha.3` 与 `^0.3.0-rc.4`（见 `package.json` 的 `engines.dsh`）；在 0.3 上对迁移的模型目录、转录与子代理接口保留 0.2 回退。
 
-侧边栏入口为 **SuperAgent**。默认是概览，导航依次为概览、来源、触发、评估、执行、关于、设置。面板使用原型的 React 控件、DSH 主题变量和自动轮询。线程页展示消息时间线及订阅，任务页展示派工、报告、输入与执行状态。主会话及任务的执行会话均可在 DSH 中打开。当前运行的插件版本显示在面板标题旁（`v0.3.0` 这种形式）、DSH 插件管理页的配置页以及「关于」页。
+侧边栏入口为 **SuperAgent**。默认是概览，导航依次为概览、来源、触发、评估、执行、关于、设置。面板使用原型的 React 控件、DSH 主题变量和自动轮询。线程页展示消息时间线及订阅，任务页展示派工、报告、输入与执行状态。主会话及任务的执行会话均可在 DSH 中打开。当前运行的插件版本显示在面板标题旁（`v0.3.1` 这种形式）、DSH 插件管理页的配置页以及「关于」页。
 
 安装与启用是两个步骤。启用本项目的组合包 `dsh-superagent`。若安装后仍报 `dsh-superagent/lib/index.js` 等入口缺失，检查组合包选择。内部插件条目沿用原型命名，加载模块来自本包 `dsh-superagent`。
 

@@ -1,8 +1,8 @@
-# dsh-superagent-general · v0.3.0 release notes
+# dsh-superagent-general · v0.3.1 release notes
 
 [简体中文](README.md) | **English**
 
-**Version**: v0.3.0 · **Date**: 2026-12-18
+**Version**: v0.3.1 · **Date**: 2026-12-20
 
 > A general-purpose DSH SuperAgent plugin for teams: it receives authorized requests from GitHub, Weixin, Feishu, DSH Sessions, a local folder or HTTP, decides under a Policy whether to take them, executes each one in its own DSH Worker Session, and delivers the result back to the source conversation.
 
@@ -10,7 +10,15 @@ For the full version-by-version history see [src/CHANGELOG.md](src/CHANGELOG.md)
 
 ---
 
-## What's new in this release (since v0.2.7)
+## What's new in v0.3.1
+
+- **DSH 0.3.0-rc.4 compatibility**: read the model catalog from `modelController.catalog()` first, falling back to DSH 0.2's `sessionController.modelCatalog()` and the `agentDefaultModel` + LLM registry path; fixes the empty model suggestions in the panel and the unusable executor model selector.
+- **Worker transcript compatibility**: prefer `sessionController.events()` and filter event records, keeping DSH 0.2's `inspect()` fallback.
+- **Subagent lifecycle compatibility**: use `waitForTreeWork / listDescendants / drainDescendants`, with the legacy `waitForChildren / listChildren / drainChildren` fallback; fixes the `AggregateError` while stopping background work.
+- **Superagent mode step compatibility**: operator messages enter an ordinary DSH step and DSH commits the system head and messages in its own lifecycle order; auxiliary requests carrying `purpose` still reach the real model, while plain chat turns in mode Sessions are answered locally without calling a model.
+- `engines.dsh` is extended to `^0.2.1-alpha.2 || ^0.2.2-alpha.3 || ^0.3.0-rc.4`; install, configuration and upgrade steps are unchanged.
+
+## What's new in v0.3.0 (since v0.2.7)
 
 ### 1. Start tasks directly from DSH Sessions
 
@@ -75,7 +83,7 @@ Registered on Worker Sessions:
 
 - Node.js `^22.19.0 || >=24.0.0`
 - pnpm `11.7`
-- DSH compatibility (`engines.dsh` in `package.json`): `^0.2.1-alpha.2 || ^0.2.2-alpha.3`
+- DSH compatibility (`engines.dsh` in `package.json`): `^0.2.1-alpha.2 || ^0.2.2-alpha.3 || ^0.3.0-rc.4`
 - `gh` for the GitHub Source; Weixin and Feishu are optional
 
 Platform support: Linux and macOS are the primary supported platforms; Windows is partially verified — see "Known limits".
@@ -93,7 +101,7 @@ pnpm pack --pack-destination dist  # produce an installable .tgz
 
 The full test suite currently has five known failures (see "Known limits"); release verification is based on `pnpm typecheck`, `pnpm build`, the documentation/panel tests and the pstack lock check.
 
-Install the generated `dist/dsh-superagent-0.3.0.tgz` from the DSH plugin page, enable the `dsh-superagent` bundle, then restart the DSH profile.
+Install the generated `dist/dsh-superagent-0.3.1.tgz` from the DSH plugin page, enable the `dsh-superagent` bundle, then restart the DSH profile.
 
 ### Configure
 
@@ -129,7 +137,7 @@ node scripts/weixin-login.mjs --state-dir /absolute/path/to/superagent-data
 
 ### Upgrade from v0.2.7
 
-1. Replace the old plugin with the `v0.3.0` package and restart the DSH profile; state and ticket history in `stateDir` are retained.
+1. Replace the old plugin with the `v0.3.1` package and restart the DSH profile; state and ticket history in `stateDir` are retained.
 2. Check **Settings → Runtime configuration → Executor Session permissions** (`permissionPreset`); the default is `workspace-write`, and a change applies only to Sessions created afterwards.
 3. For first use of the DSH Session entry, add `dsh-user` to the DSH Session part of **Eval → Source admission**.
 4. If you previously installed a user-level pstack copy under `~/.dsh/skills`, you no longer need it; the plugin ships the only copy.
@@ -139,7 +147,7 @@ node scripts/weixin-login.mjs --state-dir /absolute/path/to/superagent-data
 
 1. In the source directory run `pnpm typecheck` and `pnpm build`; both should complete without errors. `pnpm test` currently has five known failures (see "Known limits"); this release does not fix them.
 2. In the source directory, run `node scripts/pstack-sync.mjs verify` to check the pstack lock against current files; it should end with `pstack lock verify: OK`, `locked: 643`, `missing: 0`, `hash-mismatch: 0`, `unlocked/extra: 0`.
-3. After installing the tgz and restarting the profile, open the SuperAgent panel: the running version `v0.3.0` should appear next to the title and on the About page.
+3. After installing the tgz and restarting the profile, open the SuperAgent panel: the running version `v0.3.1` should appear next to the title and on the About page.
 4. Confirm the Source health entries look right in the panel; after configuring Source admission, send a test task and confirm the reply returns to the original conversation.
 
 ---
@@ -148,19 +156,21 @@ node scripts/weixin-login.mjs --state-dir /absolute/path/to/superagent-data
 
 - Package name stays `dsh-superagent` (same plugin identity, compatible with existing profiles and package install paths).
 - Node.js `^22.19.0 || >=24.0.0`, pnpm `11.7`.
-- DSH: `^0.2.1-alpha.2 || ^0.2.2-alpha.3` (as declared in `package.json` at release time).
+- DSH: `^0.2.1-alpha.2 || ^0.2.2-alpha.3 || ^0.3.0-rc.4` (as declared in `package.json` at release time).
 - License: MIT.
 
 ## Known limits
 
 - **Feishu**: verified at the code level; real traffic needs `APP_ID`/`APP_SECRET`, app permissions and your own Feishu app. The plugin is disabled by default; enable it as needed and test end to end.
 - **Windows**: partially verified. The plugin has run on real Windows for the DSH Session Source, Superagent mode and assistant-style replies, but `pnpm test` still has pre-existing failures caused by POSIX assumptions (`sleep`, `sh` shims, permission bits), so full functionality is not promised.
-- **Test baseline**: on Linux, `pnpm test` is currently 1256 passed / 5 failed (3 test files). These are existing baseline failures (worker prompt length threshold, legacy word "reopen" check, `GIT_CONFIG_GLOBAL` environment restoration ×2, second process on the same stateDir ×1), not introduced by this documentation/version change; `pnpm typecheck` and `pnpm build` pass.
+- **Test baseline**: on Linux, `pnpm test` is currently 1264 passed / 5 failed (68 test files). These are existing baseline failures (worker prompt length threshold, legacy word "reopen" check, `GIT_CONFIG_GLOBAL` environment restoration ×2, second process on the same stateDir ×1), not introduced by this documentation/version change; `pnpm typecheck` and `pnpm build` pass.
 - **Prompts are a hybrid**: general default roles and sections are live, but team sections saved in the profile are still custom text and may override default delivery/review constraints.
 - **Panel UI**: verification has been API/health-level; no screenshot-level visual review is claimed. Open it in your own DSH and confirm.
 - **Old configuration**: not migrated automatically; `legacy-import` is not wired into Runtime, so an old `settings.json` needs manual migration.
 - **Strict mode**: `/dsh-superagent-poteto-mode` is scoped to the current Session, not a persistent custom mode.
 - **Telemetry**: trajectory-level proxy rates; not a measure of task quality or verification truth.
+- **DSH 0.3 verification scope**: compatibility with DSH 0.3.0-rc.4 was checked against its published types/API contracts and mock tests (model catalog, transcript `events()`, the three subagent calls and mode steps). This release's checks ran on DSH 0.2.1; full live smoke testing on a DSH 0.3 host was not performed. Before production use, validate model lists, transcripts, subagent teardown and mode Sessions in an isolated 0.3 profile.
+- **DSH 0.3 subagent release**: `drainDescendants([root])` closes that root Session; when one Ticket re-enters a rework round after earlier subagents, that reused Worker cannot start new subagents until a new host Session (Tickets that never use subagents are unaffected).
 - This repository is a community productization of a research prototype, not an official DeepSeek product; review permissions, team policy and compliance in your own environment before use.
 
 ## License and credits

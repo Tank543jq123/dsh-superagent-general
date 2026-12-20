@@ -161,7 +161,7 @@ const stateView = (): StateView => ({
   setup: server.setup, load: { running: server.setup.problem ? 0 : 2, queued: 0, maxWorkers: server.settings.executor.maxWorkers },
   masterId: 'master', paused: server.settings.paused,
   // The panel does not read health; the service script does.
-  health: {}, version: '0.3.0',
+  health: {}, version: '0.3.1',
 })
 // The read-only metrics route has no panel consumer yet; panel tests only need a well-formed empty summary.
 const metricsView = (): ApiResponse<'GET metrics'> => ({

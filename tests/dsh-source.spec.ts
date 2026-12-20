@@ -17,7 +17,7 @@ interface Invocation { commandId: string; agent: { id: string }; rawInput: strin
 interface StepEvent { agent: unknown; messages: readonly unknown[]; turn?: number; step?: number }
 type PreStepHandler = (event: StepEvent, next: () => Promise<unknown>) => Promise<unknown>
 type RequestHandler = (event: { agent: unknown }, next: () => Promise<unknown>) => Promise<unknown>
-type StreamHandler = (options: { provider: string; sessionId?: string; messages: readonly unknown[] }, next: () => unknown) => unknown
+type StreamHandler = (options: { provider: string; sessionId?: string; messages: readonly unknown[]; purpose?: string }, next: () => unknown) => unknown
 
 /** A live Agent double: a Session that records appended events and an inbox recorder for follow-up notices. */
 function liveAgent(preset: string | undefined, id: string) {
@@ -207,20 +207,21 @@ it('leaves Sessions outside Superagent mode to their own model', async () => {
   expect(appended).toEqual([])
 })
 
-it('keeps the operator message, stores the Trigger and rejects the step in Superagent mode', async () => {
+it('enters an ordinary step for the operator message and stores the Trigger without writing surface events itself', async () => {
   const { preStep, received, health } = mount(CONFIG)
   const { agent, appended } = sessionAgent(DSH_MODE_PRESET)
   const message = userMessage('m-1', '  fix the bug  ')
   const decision = await preStep()({ agent, messages: [message] }, nextEnter)
-  expect(decision).toEqual({ kind: 'reject' })
+  expect(decision).toEqual({ kind: 'enter', messages: [] })
   expect(received).toHaveLength(1)
   expect(received[0]).toMatchObject({ id: 'dsh:m-1', source: 'dsh', threads: [{ source: 'dsh', id: 'session-m' }],
     actor: { source: 'dsh', id: 'dsh-user' }, addressed: 'direct', text: 'fix the bug' })
-  expect(appended[0]).toMatchObject({ type: 'user/message', data: message, opts: { surfaceOp: 'append' } })
+  // DSH commits the first system head and the user message in lifecycle order; a hand-written append here is the v4 corruption.
+  expect(appended).toEqual([])
   expect(health.dsh).toMatchObject({ state: 'ready' })
 })
 
-it('rejects a mixed batch with unrelated context messages instead of leaking a model turn', async () => {
+it('enters an ordinary step for a mixed batch with unrelated context messages instead of hand-writing them to the surface', async () => {
   const { preStep, received } = mount(CONFIG)
   const { agent, appended } = sessionAgent(DSH_MODE_PRESET)
   const message = userMessage('m-9', 'do the task')
@@ -231,12 +232,11 @@ it('rejects a mixed batch with unrelated context messages instead of leaking a m
     entered = true
     return { kind: 'enter', messages: [] }
   })
-  expect(decision).toEqual({ kind: 'reject' })
-  expect(entered).toBe(false)
+  expect(decision).toEqual({ kind: 'enter', messages: [] })
+  expect(entered).toBe(true)
   expect(received).toHaveLength(1)
   expect(received[0]).toMatchObject({ id: 'dsh:m-9', text: 'do the task' })
-  expect(appended.map(event => (event.data as { id: string }).id)).toEqual(['a-1', 'm-9'])
-  expect(appended.every(event => (event.opts as { surfaceOp?: string })?.surfaceOp === 'append')).toBe(true)
+  expect(appended).toEqual([])
 })
 
 it('answers a duplicate, disabled Source or empty message as a mode assistant reply', async () => {
@@ -308,9 +308,14 @@ it('streams the last hidden notice as one text block only for a Superagent mode 
     { type: 'block-end', index: 0, block: { type: 'text', text: 'the report is ready' } },
     { type: 'finish', reason: { kind: 'stop' } },
   ])
-  // A real model request in the mode Session that carries no notice is left to the adapter.
+  // A chat request in the mode Session that carries no notice is answered with an empty local reply, never delegated.
   const plain = { provider: 'deepseek', sessionId: 'session-m', messages: [userMessage('u-4', 'hi')] }
-  expect(stream()(plain, () => 'real-model')).toBe('real-model')
+  const plainChunks: unknown[] = []
+  for await (const chunk of stream()(plain, () => { throw new Error('must not delegate') }) as AsyncIterable<unknown>) plainChunks.push(chunk)
+  expect(plainChunks).toEqual([{ type: 'finish', reason: { kind: 'stop' } }])
+  // Auxiliary requests (session title, summaries) keep their declared purpose and still reach the real model.
+  const title = { provider: 'deepseek', sessionId: 'session-m', purpose: 'session-title', messages }
+  expect(stream()(title, () => 'title-model')).toBe('title-model')
   const delegated = { provider: 'deepseek', messages: [] }
   expect(stream()(delegated, () => 'other-provider')).toBe('other-provider')
   const standard = { provider: 'deepseek', sessionId: 'session-1', messages }
